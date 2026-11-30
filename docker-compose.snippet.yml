@@ -1,0 +1,25 @@
+# Add this service block into your existing vami-stack docker-compose.yml
+# (the one that already defines vami, vami-qa, hapi, postgres, caddy, etc.),
+# then run: sudo docker compose up -d document-submission
+#
+# Exposed directly on 8095, same pattern as vami-fhir-bff (8082), hapi (8090), etc.
+# No Caddy routing added here — add a reverse-proxy block later if you want it
+# reachable through 80/443 alongside the rest of the stack.
+
+services:
+  document-submission:
+    image: ghcr.io/vedpr625/iti65rest:main
+    container_name: vami-stack-document-submission-1
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:8095:8080"
+    volumes:
+      - document-submission-data:/app/data
+    environment:
+      # Example overrides if you later want them configurable via env instead
+      # of baking into application.yml:
+      # SPRING_DATASOURCE_URL: "jdbc:h2:file:/app/data/document-submissions;AUTO_SERVER=TRUE"
+      TZ: "Asia/Colombo"
+
+volumes:
+  document-submission-data:

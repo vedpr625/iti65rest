@@ -1,0 +1,6 @@
+target/
+data/
+*.md
+.git/
+.gitignore
+.github/
