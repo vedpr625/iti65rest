@@ -1,0 +1,175 @@
+package lk.dolu.docsubmit.controller;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lk.dolu.docsubmit.dto.DocumentSubmissionRequest;
+import lk.dolu.docsubmit.dto.DocumentSubmissionResponse;
+import lk.dolu.docsubmit.dto.ErrorResponse;
+import lk.dolu.docsubmit.entity.DocumentSubmission;
+import lk.dolu.docsubmit.repository.DocumentSubmissionRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Base64;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * HHIMS-facing document submission API.
+ * <p>
+ * POST /document/submit accepts a document with its simple fields and returns
+ * a plain JSON success/error response — not a FHIR Bundle, not a
+ * transaction-response. HHIMS only needs to know whether the submission was
+ * accepted.
+ * <p>
+ * What happens after acceptance — building the ITI-65 transaction Bundle
+ * (Patient, Binary, DocumentReference, List) and submitting it to the
+ * Document Repository — is the Adapter's job, not this service's. This
+ * controller does not build or send any FHIR resource; it only validates and
+ * records the incoming submission for the Adapter to pick up.
+ * <p>
+ * GET /document/submissions is the admin/audit view: every call to
+ * /document/submit (successful or rejected) is persisted, so this list is
+ * how you see "all the calls" this service has received, without needing an
+ * external log aggregator for that basic case. The file content itself
+ * (contentBase64) is NOT persisted — only its type and size — to keep this
+ * table small and because the file is the Adapter's concern once handed off.
+ */
+@RestController
+@RequestMapping("/document")
+@Tag(name = "Document submission", description = "HHIMS submits a document; the Adapter does the ITI-65/FHIR work downstream")
+public class DocumentSubmissionController {
+
+    private final DocumentSubmissionRepository repository;
+
+    public DocumentSubmissionController(DocumentSubmissionRepository repository) {
+        this.repository = repository;
+    }
+
+    @Operation(
+            summary = "Submit a clinical document",
+            description = "HHIMS submits a document with its simple fields (PHN Number, Provider ID, Facility ID, " +
+                    "Encounter ID, document type, and the file itself). Returns a plain JSON acknowledgement — " +
+                    "not a FHIR Bundle. The Adapter is responsible for taking the accepted submission from here, " +
+                    "building the ITI-65 transaction Bundle, and submitting it to the Document Repository. " +
+                    "Every call (accepted or rejected) is recorded and visible via GET /document/submissions.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Document accepted for submission",
+                            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                    schema = @Schema(implementation = DocumentSubmissionResponse.class))),
+                    @ApiResponse(responseCode = "400", description = "Missing or invalid field",
+                            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                    schema = @Schema(implementation = ErrorResponse.class)))
+            }
+    )
+    @PostMapping(value = "/submit",
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> submit(@Valid @RequestBody DocumentSubmissionRequest request) {
+
+        if (!isValidBase64(request.getContentBase64())) {
+            String msg = "contentBase64 is not valid base64";
+            persist(null, request, "error", msg);
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(new ErrorResponse(msg));
+        }
+
+        // Hand off point: a real deployment would also persist/queue this
+        // submission somewhere the Adapter polls from. The audit row below
+        // (via persist()) records that the call happened; it is not itself
+        // the Adapter hand-off queue. Building the ITI-65 transaction Bundle
+        // and submitting it to the Document Repository happen on the
+        // Adapter's side, not in this service.
+        String documentId = UUID.randomUUID().toString();
+        persist(documentId, request, "success", "Document accepted for submission");
+
+        DocumentSubmissionResponse response = new DocumentSubmissionResponse(
+                "success", documentId, "Document accepted for submission");
+
+        return ResponseEntity.ok(response);
+    }
+
+    @Operation(
+            summary = "List recorded submissions (admin/audit view)",
+            description = "Every call to POST /document/submit — accepted or rejected — is recorded here, " +
+                    "most recent first. Optionally filter by status (success/error) or patientPhn. " +
+                    "The file content itself is not stored, only its type and size."
+    )
+    @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<List<DocumentSubmission>> listSubmissions(
+            @Parameter(description = "Filter by status: success or error") @RequestParam(required = false) String status,
+            @Parameter(description = "Filter by PHN Number") @RequestParam(required = false) String patientPhn) {
+
+        List<DocumentSubmission> result;
+        if (status != null && !status.isBlank()) {
+            result = repository.findByStatusOrderByReceivedAtDesc(status);
+        } else if (patientPhn != null && !patientPhn.isBlank()) {
+            result = repository.findByPatientPhnOrderByReceivedAtDesc(patientPhn);
+        } else {
+            result = repository.findAllByOrderByReceivedAtDesc();
+        }
+        return ResponseEntity.ok(result);
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ErrorResponse> handleValidation(MethodArgumentNotValidException ex) {
+        String message = ex.getBindingResult().getFieldErrors().stream()
+                .findFirst()
+                .map(fe -> fe.getField() + " is required")
+                .orElse("Invalid request");
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(new ErrorResponse(message));
+    }
+
+    private boolean isValidBase64(String s) {
+        if (s == null || s.isBlank()) return false;
+        try {
+            Base64.getDecoder().decode(s);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private void persist(String documentId, DocumentSubmissionRequest req, String status, String message) {
+        long contentLength = 0;
+        try {
+            if (req.getContentBase64() != null) {
+                contentLength = Base64.getDecoder().decode(req.getContentBase64()).length;
+            }
+        } catch (IllegalArgumentException ignored) {
+            // invalid base64 case — length stays 0, the row still records the rejection
+        }
+
+        DocumentSubmission record = new DocumentSubmission(
+                documentId != null ? documentId : UUID.randomUUID().toString(),
+                req.getPatientPhn(),
+                req.getAuthorName(),
+                req.getFacilityName(),
+                req.getEncounterId(),
+                req.getDocumentTypeCode(),
+                req.getDocumentTypeDisplay(),
+                req.getTitle(),
+                req.getContentType(),
+                contentLength,
+                status,
+                message,
+                OffsetDateTime.now(ZoneOffset.ofHoursMinutes(5, 30))
+        );
+        repository.save(record);
+    }
+}

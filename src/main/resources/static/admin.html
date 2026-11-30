@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Document submissions — Admin</title>
+<style>
+  :root {
+    --bg: #f4f2ee;
+    --card: #ffffff;
+    --border: #d9d9d9;
+    --text: #3b4252;
+    --text-muted: #5a6272;
+    --label-muted: #6b7280;
+    --primary: #2a6099;
+    --primary-dark: #1e4f82;
+    --success: #1e6b46;
+    --success-bg: #eaf6ee;
+    --error: #a02b2b;
+    --error-bg: #fdecea;
+    --row-alt: #f8f9fb;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 32px 24px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .card {
+    background: var(--card);
+    border-radius: 14px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.08);
+    padding: 24px 28px 28px;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .subtitle { color: var(--text-muted); font-size: 13px; margin: 0 0 20px; }
+  .toolbar {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+  .toolbar input, .toolbar select {
+    min-height: 38px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    font-size: 13.5px;
+    color: var(--text);
+  }
+  .toolbar button {
+    min-height: 38px;
+    padding: 0 16px;
+    border: none;
+    border-radius: 6px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .toolbar button:hover { background: var(--primary-dark); }
+  .toolbar button.secondary {
+    background: transparent;
+    color: var(--primary);
+    border: 1px solid #9db8d8;
+  }
+  .toolbar button.secondary:hover { background: #eef4fa; }
+  .count { font-size: 12.5px; color: var(--label-muted); margin-left: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    text-align: left;
+    background: var(--primary);
+    color: #fff;
+    padding: 9px 10px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  tr:nth-child(even) td { background: var(--row-alt); }
+  .badge {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .badge.success { background: var(--success-bg); color: var(--success); }
+  .badge.error { background: var(--error-bg); color: var(--error); }
+  .empty, .loading {
+    padding: 40px 0;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 13.5px;
+  }
+  .mono { font-family: "Courier New", monospace; font-size: 12px; color: var(--text-muted); }
+  .refresh-note { font-size: 12px; color: var(--label-muted); margin-top: 14px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Document submissions</h1>
+      <p class="subtitle">Every call to POST /document/submit — accepted or rejected. File content itself is not stored, only type and size.</p>
+
+      <div class="toolbar">
+        <select id="statusFilter">
+          <option value="">All statuses</option>
+          <option value="success">success</option>
+          <option value="error">error</option>
+        </select>
+        <input id="phnFilter" type="text" placeholder="Filter by PHN Number">
+        <button id="applyBtn">Apply</button>
+        <button class="secondary" id="clearBtn">Clear</button>
+        <span class="count" id="count"></span>
+      </div>
+
+      <div id="tableWrap"><div class="loading">Loading…</div></div>
+      <p class="refresh-note">Refreshes automatically every 10 seconds.</p>
+    </div>
+  </div>
+
+<script>
+const API_BASE = window.location.origin;
+const el = (id) => document.getElementById(id);
+
+function escapeHtml(s) {
+  if (s === null || s === undefined) return '';
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function fmtBytes(n) {
+  if (!n) return '—';
+  if (n < 1024) return n + ' B';
+  return (n / 1024).toFixed(1) + ' KB';
+}
+
+function fmtTime(iso) {
+  if (!iso) return '—';
+  return iso.replace('T', ' ').substring(0, 19);
+}
+
+async function load() {
+  const status = el('statusFilter').value;
+  const phn = el('phnFilter').value.trim();
+  const params = new URLSearchParams();
+  if (status) params.set('status', status);
+  if (phn) params.set('patientPhn', phn);
+
+  try {
+    const res = await fetch(`${API_BASE}/document?${params.toString()}`);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const rows = await res.json();
+    render(rows);
+  } catch (e) {
+    el('tableWrap').innerHTML = `<div class="empty">Could not load submissions: ${escapeHtml(e.message)}</div>`;
+    el('count').textContent = '';
+  }
+}
+
+function render(rows) {
+  el('count').textContent = rows.length + (rows.length === 1 ? ' submission' : ' submissions');
+
+  if (!rows.length) {
+    el('tableWrap').innerHTML = '<div class="empty">No submissions recorded yet.</div>';
+    return;
+  }
+
+  const head = `
+    <tr>
+      <th>Received</th>
+      <th>Status</th>
+      <th>Document ID</th>
+      <th>PHN Number</th>
+      <th>Provider ID</th>
+      <th>Facility ID</th>
+      <th>Encounter ID</th>
+      <th>Document type</th>
+      <th>File</th>
+      <th>Size</th>
+      <th>Message</th>
+    </tr>`;
+
+  const body = rows.map(r => `
+    <tr>
+      <td class="mono">${escapeHtml(fmtTime(r.receivedAt))}</td>
+      <td><span class="badge ${r.status === 'success' ? 'success' : 'error'}">${escapeHtml(r.status)}</span></td>
+      <td class="mono">${escapeHtml(r.documentId)}</td>
+      <td>${escapeHtml(r.patientPhn)}</td>
+      <td>${escapeHtml(r.authorName)}</td>
+      <td>${escapeHtml(r.facilityName)}</td>
+      <td>${escapeHtml(r.encounterId)}</td>
+      <td>${escapeHtml(r.documentTypeCode)} &middot; ${escapeHtml(r.documentTypeDisplay)}</td>
+      <td>${escapeHtml(r.title)}</td>
+      <td>${escapeHtml(fmtBytes(r.contentLength))}</td>
+      <td>${escapeHtml(r.message)}</td>
+    </tr>`).join('');
+
+  el('tableWrap').innerHTML = `<table>${head}${body}</table>`;
+}
+
+el('applyBtn').addEventListener('click', load);
+el('clearBtn').addEventListener('click', () => {
+  el('statusFilter').value = '';
+  el('phnFilter').value = '';
+  load();
+});
+el('phnFilter').addEventListener('keydown', (e) => { if (e.key === 'Enter') load(); });
+
+load();
+setInterval(load, 10000);
+</script>
+</body>
+</html>

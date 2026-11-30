@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Submit clinical document</title>
+<style>
+  :root {
+    --bg: #f4f2ee;
+    --card: #ffffff;
+    --border: #d9d9d9;
+    --muted-bg: #f3f3f3;
+    --muted-border: #e2e2e2;
+    --text: #3b4252;
+    --text-muted: #5a6272;
+    --label-muted: #6b7280;
+    --accent-bg: #e9f1fb;
+    --accent-text: #2459a8;
+    --dash: #8fb3d9;
+    --error: #a02b2b;
+    --error-bg: #fdecea;
+    --success: #1e6b46;
+    --success-bg: #eaf6ee;
+    --primary: #2a6099;
+    --primary-dark: #1e4f82;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    justify-content: center;
+    padding: 40px 16px;
+  }
+  .card {
+    background: var(--card);
+    border-radius: 14px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.08);
+    width: 100%;
+    max-width: 560px;
+    padding: 28px 28px 24px;
+  }
+  h1 {
+    font-size: 20px;
+    margin: 0 0 2px;
+  }
+  .subtitle {
+    color: var(--text-muted);
+    font-size: 13px;
+    margin: 0 0 16px;
+  }
+  hr {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 0 0 18px;
+  }
+  .banner {
+    background: var(--muted-bg);
+    border: 1px solid var(--muted-border);
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 12.5px;
+    color: var(--label-muted);
+    margin-bottom: 14px;
+  }
+  .field {
+    margin-bottom: 14px;
+  }
+  .field label {
+    display: block;
+    font-size: 12.5px;
+    color: var(--label-muted);
+    margin-bottom: 5px;
+  }
+  .field label .src {
+    font-weight: 400;
+  }
+  .ctx-input {
+    width: 100%;
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: 6px;
+    border: 1px solid var(--muted-border);
+    background: var(--muted-bg);
+    color: #5a5a5a;
+    font-size: 14px;
+  }
+  .dropzone {
+    border: 1.5px dashed var(--dash);
+    border-radius: 8px;
+    min-height: 80px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 13.5px;
+    cursor: pointer;
+    background: #fafbfd;
+    padding: 10px;
+    position: relative;
+  }
+  .dropzone.has-file { color: var(--text); font-weight: 500; }
+  .dropzone input[type=file] {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  select.ctx-input {
+    background: #fff;
+    color: var(--text);
+    border: 1px solid #9db8d8;
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><path d='M0 0l5 6 5-6z' fill='%232a6099'/></svg>");
+    background-repeat: no-repeat;
+    background-position: right 14px center;
+    padding-right: 32px;
+  }
+  .submit-btn {
+    width: 100%;
+    min-height: 48px;
+    border: none;
+    border-radius: 8px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 14.5px;
+    font-weight: 600;
+    cursor: pointer;
+    margin-top: 6px;
+  }
+  .submit-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .submit-btn:hover:not(:disabled) { background: var(--primary-dark); }
+  .status {
+    margin-top: 16px;
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 13.5px;
+    display: none;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 220px;
+    overflow: auto;
+  }
+  .status.show { display: block; }
+  .status.error { background: var(--error-bg); color: var(--error); border: 1px solid #f3c6c2; }
+  .status.success { background: var(--success-bg); color: var(--success); border: 1px solid #bfe3c9; }
+  .status.loading { background: var(--muted-bg); color: var(--text-muted); border: 1px solid var(--muted-border); }
+  .field-error {
+    color: var(--error);
+    font-size: 12px;
+    margin-top: 4px;
+    display: none;
+  }
+  .field-error.show { display: block; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Submit clinical document</h1>
+    <p class="subtitle">HHIMS &rarr; NHDX &rarr; Adapter</p>
+    <hr>
+
+    <div class="banner">Fields below are taken from EMR context — not typed by the user</div>
+
+    <div class="field">
+      <label>PHN Number &middot; <span class="src">from context</span></label>
+      <input class="ctx-input" id="patientPhn" type="text" readonly>
+    </div>
+    <div class="field">
+      <label>Provider ID &middot; <span class="src">from context</span></label>
+      <input class="ctx-input" id="authorName" type="text" readonly>
+    </div>
+    <div class="field">
+      <label>Date / time &middot; <span class="src">from context</span></label>
+      <input class="ctx-input" id="dateTime" type="text" readonly>
+    </div>
+    <div class="field">
+      <label>Facility ID &middot; <span class="src">from context</span></label>
+      <input class="ctx-input" id="facilityName" type="text" readonly>
+    </div>
+    <div class="field">
+      <label>Encounter ID &middot; <span class="src">from context</span></label>
+      <input class="ctx-input" id="encounterId" type="text" readonly>
+    </div>
+
+    <hr>
+
+    <div class="field">
+      <label>Document file</label>
+      <div class="dropzone" id="dropzone">
+        <span id="dropzoneLabel">Click or drag a file here</span>
+        <input type="file" id="documentFile">
+      </div>
+      <div class="field-error" id="fileError">A document file is required.</div>
+    </div>
+
+    <div class="field">
+      <label>Document type (LOINC) &middot; select</label>
+      <select class="ctx-input" id="documentType"></select>
+    </div>
+
+    <button class="submit-btn" id="submitBtn">Submit document &rarr;</button>
+
+    <div class="status" id="status"></div>
+  </div>
+
+<script>
+const API_BASE = window.location.origin;
+
+const el = (id) => document.getElementById(id);
+
+function fmtDateTime(iso) {
+  try {
+    const d = new Date(iso);
+    return iso; // keep ISO with offset, matches wireframe exactly
+  } catch (e) { return iso; }
+}
+
+async function loadContext() {
+  try {
+    const res = await fetch(`${API_BASE}/emr-context`);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const ctx = await res.json();
+    el('patientPhn').value = ctx.patientPhn;
+    el('authorName').value = ctx.authorName;
+    el('dateTime').value = fmtDateTime(ctx.dateTime);
+    el('facilityName').value = ctx.facilityName;
+    el('encounterId').value = ctx.encounterId;
+    return ctx;
+  } catch (e) {
+    // Context endpoint not reachable from here — leave the fields empty
+    // rather than blocking the rest of the form (file upload / document
+    // type selection still work).
+  }
+}
+
+// Most commonly used clinical document types (LOINC). Used immediately so the
+// dropdown always works, even if the backend is unreachable; replaced with the
+// server's list (same codes, same order intent) if that call succeeds.
+const FALLBACK_DOCUMENT_TYPES = [
+  { code: "18842-5", display: "Discharge summary" },
+  { code: "34117-2", display: "History and physical note" },
+  { code: "11506-3", display: "Progress note" },
+  { code: "57833-6", display: "Referral note" },
+  { code: "11502-2", display: "Laboratory report" },
+  { code: "18748-4", display: "Diagnostic imaging report" },
+  { code: "34133-9", display: "Summary of episode note" },
+  { code: "28570-0", display: "Procedure note" }
+];
+
+function populateDocumentTypes(types) {
+  const sel = el('documentType');
+  sel.innerHTML = '';
+  types.forEach(t => {
+    const opt = document.createElement('option');
+    opt.value = t.code;
+    opt.dataset.display = t.display;
+    opt.textContent = `${t.code} · ${t.display}`;
+    sel.appendChild(opt);
+  });
+}
+
+async function loadDocumentTypes() {
+  // Fill immediately with the built-in list, so the select is never empty.
+  populateDocumentTypes(FALLBACK_DOCUMENT_TYPES);
+  try {
+    const res = await fetch(`${API_BASE}/emr-context/document-types`);
+    if (!res.ok) return;
+    const types = await res.json();
+    if (Array.isArray(types) && types.length) {
+      populateDocumentTypes(types);
+    }
+  } catch (e) {
+    // Backend not reachable — the built-in list above already covers the form.
+  }
+}
+
+function showStatus(kind, text) {
+  const s = el('status');
+  s.className = 'status show ' + kind;
+  s.textContent = text;
+}
+
+function hideStatus() {
+  const s = el('status');
+  s.className = 'status';
+  s.textContent = '';
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result; // data:<type>;base64,<data>
+      const base64 = result.substring(result.indexOf(',') + 1);
+      resolve(base64);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+el('dropzone').addEventListener('click', () => el('documentFile').click());
+el('documentFile').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  const dz = el('dropzone');
+  if (f) {
+    dz.classList.add('has-file');
+    el('dropzoneLabel').textContent = f.name;
+    el('fileError').classList.remove('show');
+  } else {
+    dz.classList.remove('has-file');
+    el('dropzoneLabel').textContent = 'Click or drag a file here';
+  }
+});
+['dragover', 'dragenter'].forEach(evt =>
+  el('dropzone').addEventListener(evt, (e) => { e.preventDefault(); })
+);
+el('dropzone').addEventListener('drop', (e) => {
+  e.preventDefault();
+  const f = e.dataTransfer.files[0];
+  if (f) {
+    el('documentFile').files = e.dataTransfer.files;
+    el('documentFile').dispatchEvent(new Event('change'));
+  }
+});
+
+el('submitBtn').addEventListener('click', async () => {
+  hideStatus();
+  const file = el('documentFile').files[0];
+  if (!file) {
+    el('fileError').classList.add('show');
+    return;
+  }
+  el('fileError').classList.remove('show');
+
+  const sel = el('documentType');
+  const opt = sel.options[sel.selectedIndex];
+
+  el('submitBtn').disabled = true;
+  showStatus('loading', 'Encoding file and submitting document…');
+
+  try {
+    const contentBase64 = await fileToBase64(file);
+
+    const payload = {
+      patientPhn: el('patientPhn').value,
+      authorName: el('authorName').value,
+      facilityName: el('facilityName').value,
+      encounterId: el('encounterId').value,
+      documentTypeCode: opt.value,
+      documentTypeDisplay: opt.dataset.display,
+      title: file.name,
+      contentType: file.type || 'application/octet-stream',
+      contentBase64: contentBase64
+    };
+
+    const res = await fetch(`${API_BASE}/document/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    const text = await res.text();
+    if (res.ok) {
+      showStatus('success', 'Submitted successfully.\n\n' + text);
+    } else {
+      showStatus('error', `Submission failed (HTTP ${res.status}).\n\n${text}`);
+    }
+  } catch (e) {
+    showStatus('error', 'Network error while submitting: ' + e.message);
+  } finally {
+    el('submitBtn').disabled = false;
+  }
+});
+
+loadContext();
+loadDocumentTypes();
+</script>
+</body>
+</html>
