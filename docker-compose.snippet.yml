@@ -1,25 +1,29 @@
-# Add this service block into your existing vami-stack docker-compose.yml
-# (the one that already defines vami, vami-qa, hapi, postgres, caddy, etc.),
-# then run: sudo docker compose up -d document-submission
+# --- Add this service to /home/azureuser/vami-stack/docker-compose.yml ------
+# Pasted to match this stack's existing conventions:
+#   - image pulled from GHCR, pinned the same way as vami/vami-qa (${TAG:-main})
+#   - restart: unless-stopped, same as every other service here
+#   - named volume in the top-level `volumes:` block, same pattern as pgdata/bffdata
+#   - healthcheck against a real endpoint (like vami's /fhir/metadata), not a
+#     fake /actuator/health — this service has no actuator dependency
 #
-# Exposed directly on 8095, same pattern as vami-fhir-bff (8082), hapi (8090), etc.
-# No Caddy routing added here — add a reverse-proxy block later if you want it
-# reachable through 80/443 alongside the rest of the stack.
+# Deliberately NOT moved onto the shared Postgres: this service keeps its own
+# file-based H2 database (./data/document-submissions.mv.db inside the named
+# volume below), same as it already does standalone.
 
-services:
+  # ---- document-submission: HHIMS-facing document submission API ----------
+  # POST /document/submit (plain JSON, not FHIR) + GET /document admin/audit log.
+  # The Adapter (not this service) builds the ITI-65 bundle and talks to vami.
   document-submission:
-    image: ghcr.io/vedpr625/iti65rest:main
-    container_name: vami-stack-document-submission-1
+    image: ghcr.io/vedpr625/iti65rest:${DOCSUBMIT_TAG:-main}
     restart: unless-stopped
-    ports:
-      - "0.0.0.0:8095:8080"
-    volumes:
-      - document-submission-data:/app/data
-    environment:
-      # Example overrides if you later want them configurable via env instead
-      # of baking into application.yml:
-      # SPRING_DATASOURCE_URL: "jdbc:h2:file:/app/data/document-submissions;AUTO_SERVER=TRUE"
-      TZ: "Asia/Colombo"
+    volumes: [docsubmitdata:/app/data]
+    ports: ["8095:8080"]          # form: http://localhost:8095/  ·  audit: http://localhost:8095/admin.html
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/document >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
 
-volumes:
-  document-submission-data:
+# --- Add docsubmitdata to the existing top-level `volumes:` line -----------
+# volumes: { pgdata: {}, osdata: {}, swdata: {}, bffdata: {}, orthanc_central: {}, orthanc_local: {}, caddy_data: {}, caddy_config: {}, docsubmitdata: {} }

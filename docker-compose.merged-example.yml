@@ -1,0 +1,231 @@
+# Local stack: NEHR stand-in (HAPI) + vami record locator + viewer-bff.
+# Pulls images from GHCR:  echo $TOKEN | docker login ghcr.io -u <user> --password-stdin
+# Run:  docker compose pull && docker compose up -d
+# Pin versions:  VAMI_TAG=1.0.0 BFF_TAG=1.0.0 docker compose up -d
+# Open: http://localhost:8082/patients.html
+name: vami-stack
+
+services:
+  # ---- Postgres: one server, three databases (vami, hapi) ----------------
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # ---- HAPI FHIR: stands in for NEHR and also serves as the audit repository
+  hapi:
+    image: hapiproject/hapi:v7.4.0
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      spring.datasource.url: jdbc:postgresql://postgres:5432/hapi
+      spring.datasource.username: postgres
+      spring.datasource.password: postgres
+      spring.datasource.driverClassName: org.postgresql.Driver
+      spring.jpa.properties.hibernate.dialect: ca.uhn.fhir.jpa.model.dialect.HapiFhirPostgresDialect
+      hapi.fhir.fhir_version: R4
+      hapi.fhir.allow_external_references: "true"
+      hapi.fhir.default_page_size: "50"
+    ports: ["8090:8080"]          # http://localhost:8090/fhir
+    # (image is distroless: no curl, so no healthcheck; HAPI takes ~60s to be ready)
+
+  # ---- OpenSearch: vami's patient-name index (needed only for name search)
+  opensearch:
+    image: opensearchproject/opensearch:2.15.0
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes: [osdata:/usr/share/opensearch/data]
+    ports: ["9200:9200"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # ---- SeaweedFS: binary store for ITI-65 attachments (S3 on :8333) -------
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    restart: unless-stopped
+    command: server -s3 -dir=/data
+    volumes: [swdata:/data]
+    ports: ["8333:8333"]
+
+  # ---- vami: record locator (ITI-65/66/67/68) -----------------------------
+  vami:
+    image: ghcr.io/vedpr625/vami-plain-fhir:${VAMI_TAG:-main}
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      opensearch: { condition: service_healthy }
+      seaweedfs: { condition: service_started }
+    environment:
+      # 'dev' profile: lets it start on shipped default credentials. Local use only.
+      SPRING_PROFILES_ACTIVE: keycloak
+      DB_URL: jdbc:postgresql://postgres:5432/vami
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      VAMI_OPENSEARCH_ENABLED: "true"
+      OPENSEARCH_URL: http://opensearch:9200
+      SEAWEEDFS_ENDPOINT: http://seaweedfs:8333
+      VAMI_PUBLIC_FHIR_BASE_URL: http://localhost:8081/fhir
+      IDP_ISSUER_URI: https://keycloak.registry.dev.internal.asthrahealthtech.com/realms/bundle-5
+      VAMI_AUDIT_ALLOW_UNKEYED_CHAIN: "true"
+      VAMI_SECURITY_ALLOW_DEFAULT_CREDENTIALS: "true"
+    ports: ["8081:8081"]          # http://localhost:8081/fhir
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8081/fhir/metadata >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+
+  # ---- Orthanc (DICOM): central repository and this hospital's local server ----
+  # Dev only: no authentication on the REST API. Real servers need auth and DICOM TLS.
+  orthanc-central:
+    image: jodogne/orthanc-plugins:1.12.4
+    restart: unless-stopped
+    volumes:
+      - ./orthanc/orthanc-central.json:/etc/orthanc/orthanc.json:ro
+      - orthanc_central:/var/lib/orthanc/db
+    ports: ["8044:8042", "4244:4242"]    # REST/viewer  http://localhost:8044  ·  DICOM 4244
+
+  orthanc-local:
+    image: jodogne/orthanc-plugins:1.12.4
+    restart: unless-stopped
+    extra_hosts: ["hospital-b:${HOSPITAL_B_IP:-127.0.0.1}"]
+    volumes:
+      - ./orthanc/orthanc-local.json:/etc/orthanc/orthanc.json:ro
+      - orthanc_local:/var/lib/orthanc/db
+    ports: ["8043:8042", "4243:4242"]    # REST/viewer  http://localhost:8043  ·  DICOM 4243
+
+  # ---- OHIF viewer (browser app) behind a small nginx. The browser reaches OHIF and both Orthancs through
+  # http://localhost:3000 (/pacs-local/, /pacs-central/), so there is one origin and no CORS to configure.
+  viewer-gateway:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on: [ohif, orthanc-local, orthanc-central, viewer-bff]
+    volumes: ["./nginx/viewer-gateway.conf:/etc/nginx/conf.d/default.conf:ro", "./docs:/usr/share/nginx/docs:ro"]
+    ports: ["3000:80"]                   # OHIF at http://localhost:3000/ , record locator at /record-locator/
+
+  ohif:
+    image: ohif/app:v3.8.1
+    restart: unless-stopped
+    environment:
+      APP_CONFIG: |
+        window.config = {
+          routerBasename: '/',
+          showStudyList: false,
+          extensions: [],
+          modes: [],
+          dataSources: [
+            { namespace: '@ohif/extension-default.dataSourcesModule.dicomweb', sourceName: 'orthanc-local',
+              configuration: { friendlyName: 'This hospital (local)', name: 'orthanc-local',
+                wadoUriRoot: '/pacs-local/wado', qidoRoot: '/pacs-local/dicom-web', wadoRoot: '/pacs-local/dicom-web',
+                qidoSupportsIncludeField: true, imageRendering: 'wadors', thumbnailRendering: 'wadors', enableStudyLazyLoad: true,
+                supportsFuzzyMatching: false, supportsWildcard: true, omitQuotationForMultipartRequest: true } },
+            { namespace: '@ohif/extension-default.dataSourcesModule.dicomweb', sourceName: 'orthanc-central',
+              configuration: { friendlyName: 'Central', name: 'orthanc-central',
+                wadoUriRoot: '/pacs-central/wado', qidoRoot: '/pacs-central/dicom-web', wadoRoot: '/pacs-central/dicom-web',
+                qidoSupportsIncludeField: true, imageRendering: 'wadors', thumbnailRendering: 'wadors', enableStudyLazyLoad: true,
+                supportsFuzzyMatching: false, supportsWildcard: true, omitQuotationForMultipartRequest: true } }
+          ],
+          defaultDataSourceName: 'orthanc-local'
+        };
+
+  # ---- viewer-bff: clinician viewer backend + static pages ----------------
+  viewer-bff:
+    image: ghcr.io/vedpr625/vami-fhir-bff:${BFF_TAG:-main}
+    restart: unless-stopped
+    depends_on:
+      vami: { condition: service_healthy }
+      hapi: { condition: service_started }
+      orthanc-local: { condition: service_started }
+    environment:
+      VAMI_BASE: http://vami:8081/fhir
+      NEHR_BASE: http://hapi:8080/fhir
+      AUDIT_BASE: http://hapi:8080/fhir      # swap for a dedicated audit repo later
+      SITE_ID: viewer-bff-local
+      DEV_AUTH: "true"                       # local only: fake clinician. Turn off behind a real gateway.
+      BREAK_GLASS_SECRET: change-me-to-a-long-random-string
+      AUDIT_DEAD_LETTER_FILE: /data/audit-dead-letter.jsonl
+      # Copy imaging studies into the local Orthanc. Sources are matched by the host in the pointer's URL.
+      LOCAL_ORTHANC_URL: http://orthanc-local:8042
+      LOCAL_VIEWER_URL: ${PUBLIC_URL:-http://localhost:3000}/viewer/orthanc-local?StudyInstanceUIDs={uid}
+      IMAGING_SOURCES: '[{"name":"central","label":"Central","kind":"central","host":"orthanc-central","modality":"central","viewerUrl":"${PUBLIC_URL:-http://localhost:3000}/viewer/orthanc-central?StudyInstanceUIDs={uid}"},{"name":"hospital-b","label":"Hospital B","kind":"peer","host":"${HOSPITAL_B_HOST:-hospital-b.invalid}","modality":"hospital-b","viewerUrl":"https://${HOSPITAL_B_HOST:-hospital-b.invalid}/viewer/orthanc?StudyInstanceUIDs={uid}"},{"name":"local","label":"This server","kind":"local","host":"orthanc-local"}]'
+    volumes: [bffdata:/data]
+    ports: ["8082:8082"]
+
+  # Optional HTTPS front door:  docker compose --profile https up -d
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    profiles: ["https"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    ports: ["80:80", "443:443"]
+    volumes: ["./caddy/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy_data:/data", "caddy_config:/config"]
+    depends_on: [viewer-gateway]
+
+
+  # ---- vami-qa: Keycloak JWT protected FHIR — mapped at /qa/fhir -----------
+  # Same image as vami, same DB. Existing vami (dev/no-auth) untouched.
+  vami-qa:
+    image: ghcr.io/vedpr625/vami-plain-fhir:${VAMI_TAG:-main}
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      opensearch: { condition: service_healthy }
+      seaweedfs: { condition: service_started }
+    environment:
+      SPRING_PROFILES_ACTIVE: keycloak
+      SERVER_PORT: "8085"
+      DB_URL: jdbc:postgresql://postgres:5432/vami
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      VAMI_OPENSEARCH_ENABLED: "true"
+      OPENSEARCH_URL: http://opensearch:9200
+      SEAWEEDFS_ENDPOINT: http://seaweedfs:8333
+      IDP_ISSUER_URI: https://keycloak.registry.dev.internal.asthrahealthtech.com/realms/bundle-5
+      VAMI_AUDIT_ALLOW_UNKEYED_CHAIN: "true"
+      VAMI_SECURITY_ALLOW_DEFAULT_CREDENTIALS: "true"
+    ports: ["8085:8085"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8085/actuator/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # ---- document-submission: HHIMS-facing document submission API ----------
+  # POST /document/submit (plain JSON, not FHIR) + GET /document admin/audit log.
+  # The Adapter (not this service) builds the ITI-65 bundle and talks to vami.
+  # Deliberately kept on its own file-based H2 database (not the shared
+  # Postgres above) — same as it already runs standalone.
+  document-submission:
+    image: ghcr.io/vedpr625/iti65rest:${DOCSUBMIT_TAG:-main}
+    restart: unless-stopped
+    volumes: [docsubmitdata:/app/data]
+    ports: ["8095:8080"]          # form: http://localhost:8095/  ·  audit: http://localhost:8095/admin.html
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/document >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+volumes: { pgdata: {}, osdata: {}, swdata: {}, bffdata: {}, orthanc_central: {}, orthanc_local: {}, caddy_data: {}, caddy_config: {}, docsubmitdata: {} }
