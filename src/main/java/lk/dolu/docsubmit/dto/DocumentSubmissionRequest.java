@@ -40,14 +40,12 @@ public class DocumentSubmissionRequest {
     @NotBlank
     private String encounterId;
 
-    @Schema(description = "LOINC code for the document type — user-selected.",
-            example = "18842-5", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotBlank
+    @Schema(description = "LOINC code for the document type — user-selected. Optional.",
+            example = "18842-5")
     private String documentTypeCode;
 
-    @Schema(description = "Human-readable display text for the LOINC document type code — user-selected.",
-            example = "Discharge summary", requiredMode = Schema.RequiredMode.REQUIRED)
-    @NotBlank
+    @Schema(description = "Human-readable display text for the LOINC document type code — user-selected. Optional.",
+            example = "Discharge summary")
     private String documentTypeDisplay;
 
     @Schema(description = "Document title / file name.", example = "discharge_summary.pdf")
