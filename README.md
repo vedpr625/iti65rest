@@ -105,14 +105,28 @@ persisted (see above), so this sweep **cannot resend the file** — it only
 surfaces the stuck submission on the admin page so someone can arrange a
 resubmission from HHIMS.
 
-**Swapping in the real Repository integration**: implement
-`DocumentRepositoryClient` (build the ITI-65 Bundle, call the real FHIR
-endpoint) and register it as the primary `@Component` in place of
-`MockDocumentRepositoryClient`. Nothing in the controller or `HandoffService`
-needs to change. `MockDocumentRepositoryClient` just logs what it would send
-and can simulate failures via `repository.mock.fail-rate` (0.0–1.0) in
-`application.yml`, for exercising the retry/sweep logic before the real
-endpoint exists.
+**The real ITI-65 transformation is implemented** in `Iti65BundleBuilder` +
+`FhirDocumentRepositoryClient` (the default `DocumentRepositoryClient` bean):
+it builds the transaction Bundle (`Patient` + `Binary` + `DocumentReference`
++ `List`/SubmissionSet, with `urn:uuid` cross-references) from the accepted
+submission and POSTs it as `application/fhir+json` to
+`repository.fhir.base-url`.
+
+That URL is a **placeholder** (`https://repository.example.invalid/fhir`)
+until the real Central Document Repository endpoint is known — set it via
+the `REPOSITORY_FHIR_BASEURL` environment variable or
+`--repository.fhir.base-url=...`. Until then, every handoff will fail with a
+clear connection error (visible in `handoffMessage` on the admin page), which
+is expected. Authentication (e.g. a bearer token) still needs to be added to
+`FhirDocumentRepositoryClient` once the Repository's security requirements
+are known.
+
+Set `repository.use-mock: true` (env var `REPOSITORY_USE-MOCK`, or
+`--repository.use-mock=true`) to use `MockDocumentRepositoryClient` instead —
+it only logs what it would send and never makes a real HTTP call, useful for
+local testing without a reachable Repository. It can simulate intermittent
+failures via `repository.mock.fail-rate` (0.0–1.0), for exercising the
+retry/sweep logic.
 
 ### `GET /emr-context`, `GET /emr-context/document-types`
 
@@ -143,7 +157,9 @@ src/main/java/lk/dolu/docsubmit/
   repository/DocumentSubmissionRepository.java
   service/HandoffService.java                 — @Async handoff + @Scheduled recovery sweep
   repositoryclient/DocumentRepositoryClient.java        — seam to the Central Document Repository
-  repositoryclient/MockDocumentRepositoryClient.java    — placeholder impl (swap for the real one)
+  repositoryclient/Iti65BundleBuilder.java              — builds the real ITI-65 transaction Bundle
+  repositoryclient/FhirDocumentRepositoryClient.java    — default impl: builds + POSTs the Bundle
+  repositoryclient/MockDocumentRepositoryClient.java    — opt-in (repository.use-mock=true), logs only
   repositoryclient/DocumentRepositorySubmissionException.java
 src/main/resources/
   application.yml

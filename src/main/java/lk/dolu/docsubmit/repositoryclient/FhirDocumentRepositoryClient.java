@@ -1,0 +1,92 @@
+package lk.dolu.docsubmit.repositoryclient;
+
+import ca.uhn.fhir.context.FhirContext;
+import ca.uhn.fhir.parser.IParser;
+import lk.dolu.docsubmit.dto.DocumentSubmissionRequest;
+import org.hl7.fhir.r4.model.Bundle;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+
+/**
+ * Real Adapter &rarr; Central Document Repository client: builds the ITI-65
+ * transaction Bundle for the accepted submission and POSTs it as
+ * application/fhir+json to the Repository's FHIR base URL.
+ * <p>
+ * This is the default {@link DocumentRepositoryClient} bean (used whenever
+ * {@code repository.use-mock} is not set to {@code true} -- see
+ * {@link MockDocumentRepositoryClient}). {@code repository.fhir.base-url} is
+ * a placeholder until the real Repository endpoint is known; calls will
+ * fail with a clear connection error until it's set to the real URL. Add
+ * auth here (e.g. a bearer token interceptor on the RestClient) once the
+ * Repository's security requirements are known.
+ */
+@Component
+@ConditionalOnProperty(name = "repository.use-mock", havingValue = "false", matchIfMissing = true)
+public class FhirDocumentRepositoryClient implements DocumentRepositoryClient {
+
+    private static final Logger log = LoggerFactory.getLogger(FhirDocumentRepositoryClient.class);
+
+    private final Iti65BundleBuilder bundleBuilder;
+    private final RestClient restClient;
+    private final IParser fhirJsonParser;
+    private final String baseUrl;
+
+    public FhirDocumentRepositoryClient(
+            Iti65BundleBuilder bundleBuilder,
+            @Value("${repository.fhir.base-url:https://repository.example.invalid/fhir}") String baseUrl) {
+        this.bundleBuilder = bundleBuilder;
+        this.baseUrl = baseUrl;
+        this.restClient = RestClient.builder().build();
+        this.fhirJsonParser = FhirContext.forR4().newJsonParser().setPrettyPrint(false);
+    }
+
+    @Override
+    public void submit(String documentId, DocumentSubmissionRequest request) throws DocumentRepositorySubmissionException {
+        Bundle bundle;
+        try {
+            bundle = bundleBuilder.build(request);
+        } catch (Exception e) {
+            // A transformation bug is not a transient Repository failure -- don't
+            // let HandoffService retry something that will fail identically 3 times.
+            throw new DocumentRepositorySubmissionException(
+                    "Failed to build ITI-65 Bundle for documentId=" + documentId + ": " + e.getMessage(), e);
+        }
+
+        String json = fhirJsonParser.encodeResourceToString(bundle);
+        log.debug("Submitting ITI-65 Bundle for documentId={} ({} bytes) to {}", documentId, json.length(), baseUrl);
+
+        try {
+            restClient.post()
+                    .uri(baseUrl)
+                    .contentType(MediaType.parseMediaType("application/fhir+json"))
+                    .body(json)
+                    .retrieve()
+                    .onStatus(HttpStatusCode::isError, (req, res) -> {
+                        throw new DocumentRepositoryHttpException(
+                                "Repository returned " + res.getStatusCode() + " for documentId=" + documentId);
+                    })
+                    .toBodilessEntity();
+        } catch (DocumentRepositoryHttpException e) {
+            throw new DocumentRepositorySubmissionException(e.getMessage(), e);
+        } catch (RestClientException e) {
+            throw new DocumentRepositorySubmissionException(
+                    "Could not reach Central Document Repository at " + baseUrl + ": " + e.getMessage(), e);
+        }
+
+        log.info("ITI-65 Bundle accepted by Central Document Repository for documentId={}", documentId);
+    }
+
+    /** Internal unchecked wrapper so onStatus's lambda (which can't throw checked exceptions) can signal a failure. */
+    private static class DocumentRepositoryHttpException extends RuntimeException {
+        DocumentRepositoryHttpException(String message) {
+            super(message);
+        }
+    }
+}

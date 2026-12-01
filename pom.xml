@@ -25,12 +25,22 @@
     <properties>
         <java.version>21</java.version>
         <springdoc.version>2.6.0</springdoc.version>
+        <hapifhir.version>7.2.0</hapifhir.version>
     </properties>
 
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+
+        <!-- Used only by the handoff path to build the ITI-65 transaction Bundle
+             (FHIR R4 model + JSON serialization). Not used by the HHIMS-facing
+             controller/DTOs at all; HHIMS never sees FHIR. -->
+        <dependency>
+            <groupId>ca.uhn.hapi.fhir</groupId>
+            <artifactId>hapi-fhir-structures-r4</artifactId>
+            <version>${hapifhir.version}</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

@@ -33,8 +33,18 @@ springdoc:
     path: /v3/api-docs
 
 repository:
+  # false (default): use FhirDocumentRepositoryClient -- builds the real ITI-65
+  # Bundle and POSTs it to repository.fhir.base-url. Set true to use
+  # MockDocumentRepositoryClient instead (logs only, no real HTTP call) --
+  # useful for local testing without a reachable Repository.
+  use-mock: false
+  fhir:
+    # Placeholder until the real Central Document Repository FHIR base URL is
+    # known. Calls will fail with a clear connection error until this is set
+    # to the real endpoint (e.g. via SPRING_APPLICATION_JSON, an env var
+    # REPOSITORY_FHIR_BASEURL, or --repository.fhir.base-url=...).
+    base-url: ${REPOSITORY_FHIR_BASEURL:https://repository.example.invalid/fhir}
   mock:
     # 0.0 = always succeed. Set e.g. 0.3 locally to exercise the retry/sweep
-    # logic. Replace MockDocumentRepositoryClient with the real integration
-    # before going live; this setting has no effect once that's done.
+    # logic. Only used when repository.use-mock=true.
     fail-rate: 0.0

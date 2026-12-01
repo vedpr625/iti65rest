@@ -4,22 +4,24 @@ import lk.dolu.docsubmit.dto.DocumentSubmissionRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
  * Placeholder Repository client: logs what it would send and simulates
  * network latency, so the async handoff path can be built, tested and
- * demoed before the real Central Document Repository endpoint exists.
+ * demoed without actually calling a Repository.
  * <p>
- * Replace with a real implementation (e.g. one that builds the ITI-65
- * transaction Bundle and POSTs it to the Repository's FHIR endpoint) by
- * providing a different @Component/@Primary bean — nothing that calls
- * {@link DocumentRepositoryClient} needs to change.
+ * {@link FhirDocumentRepositoryClient} (the real implementation -- builds
+ * the ITI-65 Bundle and POSTs it) is used by default. Set
+ * {@code repository.use-mock: true} in application.yml / an env var to use
+ * this mock instead, e.g. for local testing without a reachable Repository.
  * <p>
- * Set {@code repository.mock.fail-rate} (0.0–1.0) in application.yml to
- * simulate intermittent failures for testing the retry/sweep logic.
+ * Set {@code repository.mock.fail-rate} (0.0–1.0) to simulate intermittent
+ * failures for testing the retry/sweep logic.
  */
 @Component
+@ConditionalOnProperty(name = "repository.use-mock", havingValue = "true")
 public class MockDocumentRepositoryClient implements DocumentRepositoryClient {
 
     private static final Logger log = LoggerFactory.getLogger(MockDocumentRepositoryClient.class);
