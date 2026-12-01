@@ -2,13 +2,13 @@ package lk.dolu.docsubmit.controller;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import lk.dolu.docsubmit.config.ServiceClock;
 import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,7 +38,7 @@ public class EmrContextController {
         Map<String, Object> ctx = new LinkedHashMap<>();
         ctx.put("patientPhn", "123456");
         ctx.put("authorName", "SLMC-12345");
-        ctx.put("dateTime", OffsetDateTime.now(ZoneOffset.ofHoursMinutes(5, 30))
+        ctx.put("dateTime", OffsetDateTime.now(ServiceClock.ZONE)
                 .format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX")));
         ctx.put("facilityName", "Colombo South Teaching Hospital");
         ctx.put("encounterId", "ENC-2026-00482");

@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import lk.dolu.docsubmit.config.ServiceClock;
 import lk.dolu.docsubmit.dto.DocumentSubmissionRequest;
 import lk.dolu.docsubmit.dto.DocumentSubmissionResponse;
 import lk.dolu.docsubmit.dto.ErrorResponse;
@@ -26,7 +27,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -191,7 +191,7 @@ public class DocumentSubmissionController {
                 contentLength,
                 status,
                 message,
-                OffsetDateTime.now(ZoneOffset.ofHoursMinutes(5, 30))
+                OffsetDateTime.now(ServiceClock.ZONE)
         );
         // Only an accepted submission gets a Repository handoff attempt.
         if ("success".equals(status)) {

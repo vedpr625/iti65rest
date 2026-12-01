@@ -1,5 +1,6 @@
 package lk.dolu.docsubmit.service;
 
+import lk.dolu.docsubmit.config.ServiceClock;
 import lk.dolu.docsubmit.dto.DocumentSubmissionRequest;
 import lk.dolu.docsubmit.entity.DocumentSubmission;
 import lk.dolu.docsubmit.repository.DocumentSubmissionRepository;
@@ -13,7 +14,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 
 /**
@@ -63,8 +63,23 @@ public class HandoffService {
                 return;
             } catch (DocumentRepositorySubmissionException e) {
                 log.warn("Handoff attempt {}/{} failed for documentId={}: {}", attempt, MAX_ATTEMPTS, documentId, e.getMessage());
+
+                // A 4xx means the Repository looked at this exact request and
+                // definitively rejected it (e.g. 409 masterIdentifier collision
+                // with different content, or a 400 non-conformant Bundle).
+                // Retrying sends the identical Bundle again and gets the
+                // identical rejection -- it only delays reaching "failed" and
+                // adds noise to the log. Only a connection failure, timeout,
+                // or a 5xx (the Repository's own transient trouble) is worth
+                // the retry/backoff below.
+                if (e.isNonRetryable()) {
+                    markResult(documentId, "failed", attempt,
+                            "Repository rejected this submission (not retried -- retrying would get the same "
+                                    + "rejection): " + e.getMessage());
+                    return;
+                }
                 if (attempt == MAX_ATTEMPTS) {
-                    markResult(documentId, "failed", attempt, "Repository rejected after " + MAX_ATTEMPTS + " attempts: " + e.getMessage());
+                    markResult(documentId, "failed", attempt, "Repository unreachable/erroring after " + MAX_ATTEMPTS + " attempts: " + e.getMessage());
                     return;
                 }
                 sleep(RETRY_BACKOFF_MS * attempt);
@@ -111,7 +126,7 @@ public class HandoffService {
     }
 
     private static OffsetDateTime now() {
-        return OffsetDateTime.now(ZoneOffset.ofHoursMinutes(5, 30));
+        return OffsetDateTime.now(ServiceClock.ZONE);
     }
 
     private static void sleep(long ms) {

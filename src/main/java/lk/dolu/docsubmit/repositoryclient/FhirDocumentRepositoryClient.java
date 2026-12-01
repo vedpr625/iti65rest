@@ -14,6 +14,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
+import java.nio.charset.StandardCharsets;
+
 /**
  * Real Adapter &rarr; Central Document Repository client: builds the ITI-65
  * transaction Bundle for the accepted submission and POSTs it as
@@ -69,12 +71,28 @@ public class FhirDocumentRepositoryClient implements DocumentRepositoryClient {
                     .body(json)
                     .retrieve()
                     .onStatus(HttpStatusCode::isError, (req, res) -> {
-                        throw new DocumentRepositoryHttpException(
-                                "Repository returned " + res.getStatusCode() + " for documentId=" + documentId);
+                        // Read the body BEFORE throwing -- the Repository's
+                        // OperationOutcome (e.g. "SubmissionSet (List) is missing
+                        // its ihe-sourceId extension", or "XDSDuplicateUniqueIdInRegistry"
+                        // for a masterIdentifier collision) is the one piece of
+                        // information that actually explains a rejection. Losing
+                        // it down to just the status code was a real gap found
+                        // while debugging ITI-65 conformance: HandoffService could
+                        // only ever report e.g. "Repository returned 400 BAD_REQUEST"
+                        // on the admin page, with no way to tell a missing-extension
+                        // bug from a transient failure without re-reading the
+                        // Repository's own source/logs by hand.
+                        String body;
+                        try {
+                            body = new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8);
+                        } catch (Exception readFailure) {
+                            body = "(could not read response body: " + readFailure.getMessage() + ")";
+                        }
+                        throw new DocumentRepositoryHttpException(res.getStatusCode().value(), body, documentId);
                     })
                     .toBodilessEntity();
         } catch (DocumentRepositoryHttpException e) {
-            throw new DocumentRepositorySubmissionException(e.getMessage(), e);
+            throw new DocumentRepositorySubmissionException(e.getMessage(), e.httpStatus, e);
         } catch (RestClientException e) {
             throw new DocumentRepositorySubmissionException(
                     "Could not reach Central Document Repository at " + baseUrl + ": " + e.getMessage(), e);
@@ -85,8 +103,17 @@ public class FhirDocumentRepositoryClient implements DocumentRepositoryClient {
 
     /** Internal unchecked wrapper so onStatus's lambda (which can't throw checked exceptions) can signal a failure. */
     private static class DocumentRepositoryHttpException extends RuntimeException {
-        DocumentRepositoryHttpException(String message) {
-            super(message);
+        final int httpStatus;
+
+        DocumentRepositoryHttpException(int httpStatus, String responseBody, String documentId) {
+            super("Repository returned " + httpStatus + " for documentId=" + documentId
+                    + (responseBody == null || responseBody.isBlank() ? "" : ": " + truncate(responseBody)));
+            this.httpStatus = httpStatus;
+        }
+
+        /** Bounded so a huge/garbled error body can't bloat handoffMessage (a @Lob column, but still). */
+        private static String truncate(String s) {
+            return s.length() > 2000 ? s.substring(0, 2000) + "...(truncated)" : s;
         }
     }
 }

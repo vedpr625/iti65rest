@@ -1,6 +1,7 @@
 package lk.dolu.docsubmit.repositoryclient;
 
 import lk.dolu.docsubmit.dto.DocumentSubmissionRequest;
+import org.hl7.fhir.r4.model.Binary;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.DocumentReference;
 import org.hl7.fhir.r4.model.Identifier;
@@ -147,6 +148,62 @@ class Iti65BundleBuilderConformanceTest {
         differentEncounter.setEncounterId("ENC-DIFFERENT");
         String differentValue = documentReference(builder.build(differentEncounter)).getMasterIdentifier().getValue();
         assertTrue(!firstValue.equals(differentValue), "a different encounter must not collide with the first");
+    }
+
+    @Test
+    void sameContentProducesSameBinaryId_sameAsARealRetryWouldSend() {
+        // Regression test for a real bug found testing an actual retry
+        // end-to-end against a live Repository instance (not by inspection):
+        // PointerFactory's REPLAYED check compares the stored pointer's
+        // contentUrl (effectively Binary/{blobId}), not raw bytes. The
+        // Repository only reuses a client-given id as that blobId when the
+        // Binary entry has a real id; otherwise it mints a fresh random UUID
+        // on every accepted submission, so contentUrl was different on every
+        // retry -- a byte-identical resubmission was rejected with 409
+        // ("different content") instead of being recognised as a replay,
+        // even though masterIdentifier matched correctly. See
+        // Iti65BundleBuilder's class javadoc for the fix.
+        DocumentSubmissionRequest first = sampleRequest();
+        DocumentSubmissionRequest retry = sampleRequest(); // identical content, fresh request object
+
+        String firstBinaryId = binaryEntry(builder.build(first)).getIdElement().getIdPart();
+        String retryBinaryId = binaryEntry(builder.build(retry)).getIdElement().getIdPart();
+
+        assertEquals(firstBinaryId, retryBinaryId,
+                "a byte-identical retry must produce the same Binary id, or the Repository's own "
+                        + "contentUrl-based REPLAYED check can never succeed");
+        assertTrue(!firstBinaryId.startsWith("urn:uuid:"),
+                "Binary must have a real id (not a bare urn:uuid Bundle-internal reference), or the "
+                        + "Repository won't honor it as the blobId and will mint a random one instead");
+        // Regression guard for a real bug hit during live E2E testing: the
+        // Repository's content_blob_id column is varchar(64)
+        // (V2__add_content_blob_id.sql in vami-plain-fhir) -- a prefixed id
+        // (e.g. "adapter-bin-" + 64 hex chars = 76 chars) silently passed
+        // every local check here, built fine, and only failed with a 500
+        // ("value too long for type character varying(64)") against the
+        // real Repository's database.
+        assertTrue(firstBinaryId.length() <= 64,
+                "Binary id must fit the Repository's content_blob_id varchar(64) column, was "
+                        + firstBinaryId.length() + " chars: " + firstBinaryId);
+    }
+
+    @Test
+    void differentContentProducesDifferentBinaryId() {
+        DocumentSubmissionRequest first = sampleRequest();
+        DocumentSubmissionRequest differentContent = sampleRequest();
+        differentContent.setContentBase64(Base64.getEncoder().encodeToString("different bytes".getBytes()));
+
+        String firstBinaryId = binaryEntry(builder.build(first)).getIdElement().getIdPart();
+        String differentBinaryId = binaryEntry(builder.build(differentContent)).getIdElement().getIdPart();
+
+        assertTrue(!firstBinaryId.equals(differentBinaryId));
+    }
+
+    private static Binary binaryEntry(Bundle bundle) {
+        return bundle.getEntry().stream()
+                .filter(e -> e.getResource() instanceof Binary)
+                .map(e -> (Binary) e.getResource())
+                .findFirst().orElseThrow();
     }
 
     private static DocumentReference documentReference(Bundle bundle) {

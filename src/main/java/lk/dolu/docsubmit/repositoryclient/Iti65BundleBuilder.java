@@ -68,6 +68,22 @@ import java.util.UUID;
  * per submission -- revisit if that combination turns out to be plausible
  * in practice (e.g. the same LOINC type recorded twice for one encounter
  * with identical content for a real clinical reason).
+ * <p>
+ * <b>The Binary also needs a deterministic id, not just the DocumentReference
+ * -- found by testing an actual retry end-to-end against a real Repository,
+ * not by inspection.</b> PointerFactory's REPLAYED check (above) doesn't
+ * compare raw bytes; it compares the stored pointer's {@code contentUrl} --
+ * effectively {@code Binary/{blobId}}. The Repository only honors a
+ * client-supplied Binary id as that blobId when the Binary entry has a real
+ * id (not a bare {@code urn:uuid:} Bundle-internal reference) -- otherwise
+ * it mints a fresh random UUID on every single accepted submission (see
+ * ProvideBundleProvider#storeDocumentsSlice), which would make contentUrl
+ * different on every retry even when the masterIdentifier and the actual
+ * bytes are identical, turning every legitimate retry into a false 409
+ * conflict instead of a replay. So the Binary's id here is also content-derived
+ * (SHA-256 of the raw content bytes alone -- not the same hash as
+ * masterIdentifier, which also mixes in patientPhn/encounterId/documentTypeCode),
+ * giving the Repository a stable blobId to recognize across retries.
  */
 @Component
 public class Iti65BundleBuilder {
@@ -122,7 +138,6 @@ public class Iti65BundleBuilder {
     public Bundle build(DocumentSubmissionRequest req) {
 
         String patientUuid = "urn:uuid:" + UUID.randomUUID();
-        String binaryUuid = "urn:uuid:" + UUID.randomUUID();
         String docRefUuid = "urn:uuid:" + UUID.randomUUID();
         String listUuid = "urn:uuid:" + UUID.randomUUID();
 
@@ -135,7 +150,35 @@ public class Iti65BundleBuilder {
                 .setValue(req.getPatientPhn());
 
         // --- Binary (the file content) ---------------------------------
+        // Deliberately given a REAL id (not a bare urn:uuid Bundle-internal
+        // reference) derived from the content itself. This matters for
+        // idempotency, not just naming: ProvideBundleProvider.storeDocumentsSlice
+        // only honors a client-supplied id as the SeaweedFS blobId when the
+        // Binary "hasRealId" -- otherwise it mints a fresh random UUID on
+        // EVERY accepted submission, which means contentUrl can never repeat
+        // across two separate submissions, even byte-identical ones. And
+        // PointerFactory.ensure()'s own REPLAYED check (see masterIdentifier
+        // javadoc above) compares exactly that contentUrl, not raw bytes --
+        // so without a deterministic id here, a genuine retry of an
+        // already-accepted submission would always be misclassified as a
+        // conflicting DIFFERENT document (409), never as the idempotent
+        // replay it actually is. Found by testing an actual retry end-to-end
+        // against a real Repository instance, not by inspection -- the
+        // masterIdentifier value matched correctly both times, but the
+        // Repository still rejected the retry as a content mismatch because
+        // the Binary's contentUrl (blobId) was different.
+        // Bare hex digest, no prefix: the Repository's own schema caps
+        // content_blob_id at varchar(64) (V2__add_content_blob_id.sql), and a
+        // raw SHA-256 hex digest is exactly 64 characters -- there is no room
+        // left for a prefix like "adapter-bin-". Found the hard way: the
+        // first version of this fix used a prefixed id and every handoff
+        // started failing with a 500 ("value too long for type character
+        // varying(64)") instead of the 409-on-retry bug it was meant to fix.
+        String binaryBlobId = sha256Hex(nullToEmpty(req.getContentBase64()));
+        String binaryFullUrl = "urn:uuid:" + UUID.randomUUID();
+
         Binary binary = new Binary();
+        binary.setId(binaryBlobId);
         binary.setContentType(req.getContentType());
         binary.setDataElement(new Base64BinaryType(req.getContentBase64()));
 
@@ -169,7 +212,10 @@ public class Iti65BundleBuilder {
                 new DocumentReference.DocumentReferenceContentComponent();
         Attachment attachment = new Attachment();
         attachment.setContentType(req.getContentType());
-        attachment.setUrl(binaryUuid);
+        // Points at the Binary entry's fullUrl (Bundle-internal cross-reference,
+        // resolved server-side to Binary/{the real id we set above} -- see
+        // ProvideBundleProvider.resolveBinaryReference/storeDocumentsSlice).
+        attachment.setUrl(binaryFullUrl);
         if (req.getTitle() != null && !req.getTitle().isBlank()) {
             attachment.setTitle(req.getTitle());
         }
@@ -214,7 +260,7 @@ public class Iti65BundleBuilder {
         bundle.setType(Bundle.BundleType.TRANSACTION);
 
         addEntry(bundle, patientUuid, patient, "Patient");
-        addEntry(bundle, binaryUuid, binary, "Binary");
+        addEntry(bundle, binaryFullUrl, binary, "Binary");
         addEntry(bundle, docRefUuid, docRef, "DocumentReference");
         addEntry(bundle, listUuid, submissionSet, "List");
 
