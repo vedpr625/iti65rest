@@ -14,10 +14,15 @@ import org.hl7.fhir.r4.model.ListResource;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Reference;
 import org.hl7.fhir.r4.model.Resource;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.Date;
+import java.util.HexFormat;
 import java.util.UUID;
 
 /**
@@ -36,12 +41,53 @@ import java.util.UUID;
  * Repository is confirmed to accept for ITI-65 in this project. See the
  * original iti65-springboot project's Iti65BundleBuilder if the Composition
  * (FHIR Document Publish Option) shape is ever needed again.
+ * <p>
+ * <b>Idempotency / duplicate-retry protection</b>: this builder sets
+ * {@code DocumentReference.masterIdentifier} -- the MHD/XDS standard
+ * "uniqueId", a document's one global business identity -- to a value
+ * derived from the submission's own content (patientPhn + encounterId +
+ * documentTypeCode + a SHA-256 hash of the file bytes). This is not just
+ * decoration: the real Central Document Repository used in this project
+ * (vami-plain-fhir, see its PointerFactory#ensure / DEV-16) performs its own
+ * idempotent dedup keyed on this exact field -- a resubmission with the
+ * same masterIdentifier and byte-identical content is replayed (200, no
+ * duplicate row) rather than stored twice, and a masterIdentifier reused
+ * with *different* content is rejected with 409 Conflict. So a retried
+ * HHIMS submission that reaches this builder twice (e.g. a network retry
+ * upstream of this Adapter) produces the same masterIdentifier both times
+ * and is naturally deduplicated downstream, with no separate idempotency
+ * store needed on this side.
+ * <p>
+ * Trade-off, accepted deliberately: two genuinely <i>different</i> documents
+ * that happen to share the same patientPhn + encounterId + documentTypeCode
+ * + identical bytes would collide under this scheme (the second would be
+ * treated as a replay of the first, not stored). This was a conscious
+ * choice over requiring HHIMS to generate and send its own idempotency key
+ * per submission -- revisit if that combination turns out to be plausible
+ * in practice (e.g. the same LOINC type recorded twice for one encounter
+ * with identical content for a real clinical reason).
  */
 @Component
 public class Iti65BundleBuilder {
 
     private static final String PHN_SYSTEM = "http://fhir.health.gov.lk/ips/identifier/phn";
     private static final String MHD_SUBMISSIONSET_SYSTEM = "https://profiles.ihe.net/ITI/MHD/CodeSystem/MHDlistTypes";
+
+    /**
+     * This Adapter's own identity as an MHD/XDS "home community" -- the
+     * {@code masterIdentifier.system} OID. A placeholder until this
+     * facility/system is actually assigned or registers a real OID (same
+     * pattern as {@code repository.fhir.base-url} in
+     * FhirDocumentRepositoryClient). Configure via env var
+     * ADAPTER_HOME_COMMUNITY_ID once a real one exists.
+     */
+    private final String homeCommunityId;
+
+    public Iti65BundleBuilder(
+            @Value("${adapter.home-community-id:urn:oid:2.25.100000000000000000000000000000000000001}")
+            String homeCommunityId) {
+        this.homeCommunityId = homeCommunityId;
+    }
 
     public Bundle build(DocumentSubmissionRequest req) {
 
@@ -66,6 +112,13 @@ public class Iti65BundleBuilder {
         // --- DocumentReference ------------------------------------------
         DocumentReference docRef = new DocumentReference();
         docRef.setStatus(Enumerations.DocumentReferenceStatus.CURRENT);
+
+        // masterIdentifier: the dedup key the Repository actually checks
+        // (see class javadoc). Same inputs -> same value every time this
+        // same logical submission is retried/rebuilt.
+        docRef.getMasterIdentifier()
+                .setSystem(homeCommunityId)
+                .setValue(computeMasterIdentifierValue(req));
         if (req.getDocumentTypeCode() != null && !req.getDocumentTypeCode().isBlank()) {
             docRef.getType()
                     .addCoding()
@@ -122,6 +175,36 @@ public class Iti65BundleBuilder {
         addEntry(bundle, listUuid, submissionSet, "List");
 
         return bundle;
+    }
+
+    /**
+     * patientPhn + encounterId + documentTypeCode + SHA-256(content),
+     * joined and re-hashed into a single opaque, deterministic value. Same
+     * submission content -> same value, every time, with no state to keep
+     * on this side -- the Repository's own masterIdentifier dedup (see
+     * class javadoc) does the actual duplicate detection.
+     */
+    private String computeMasterIdentifierValue(DocumentSubmissionRequest req) {
+        String joined = String.join("|",
+                nullToEmpty(req.getPatientPhn()),
+                nullToEmpty(req.getEncounterId()),
+                nullToEmpty(req.getDocumentTypeCode()),
+                nullToEmpty(req.getContentBase64()));
+        return "adapter-" + sha256Hex(joined);
+    }
+
+    private static String sha256Hex(String input) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e); // every JDK has this; defensive only
+        }
+    }
+
+    private static String nullToEmpty(String s) {
+        return s == null ? "" : s;
     }
 
     private void addEntry(Bundle bundle, String fullUrl, Resource resource, String resourceTypePath) {

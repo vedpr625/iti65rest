@@ -4,6 +4,14 @@ server:
 spring:
   application:
     name: document-submission-service
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Same realm as vami-plain-fhir/vami-fhir-bff, issuing
+          # docsubmit:read/docsubmit:write scoped tokens (Keycloak).
+          # Override via env var IDP_ISSUER_URI for a different environment.
+          issuer-uri: ${IDP_ISSUER_URI:https://keycloak.registry.dev.internal.asthrahealthtech.com/realms/bundle-5}
   servlet:
     multipart:
       max-file-size: 20MB
@@ -43,6 +51,13 @@ cors:
   # something on a different origin needs to call the API directly, e.g.
   # https://hhims.example.lk
   allowed-origins: ${CORS_ALLOWED_ORIGINS:}
+
+adapter:
+  # This Adapter's own MHD/XDS "home community" OID -- identifies the
+  # sending facility/system in DocumentReference.masterIdentifier.system.
+  # Placeholder until this facility/system is actually assigned or
+  # registers a real OID. Set via ADAPTER_HOME_COMMUNITY_ID once known.
+  home-community-id: ${ADAPTER_HOME_COMMUNITY_ID:urn:oid:2.25.100000000000000000000000000000000000001}
 
 repository:
   # false (default): use FhirDocumentRepositoryClient -- builds the real ITI-65

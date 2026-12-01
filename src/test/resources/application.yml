@@ -1,0 +1,17 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:securitytest;DB_CLOSE_DELAY=-1
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Never actually used: SecurityConfigTest injects pre-authenticated
+          # JWTs directly via SecurityMockMvcRequestPostProcessors.jwt(),
+          # bypassing real decode/signature-verification. Spring Boot's
+          # autoconfiguration still requires *some* JWT decoder config to be
+          # present to wire up the resource-server filter chain at context
+          # startup, so this points at an address nothing will ever call.
+          issuer-uri: https://unused-in-tests.invalid/realms/test
+
+repository:
+  use-mock: true
