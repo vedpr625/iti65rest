@@ -1,9 +1,11 @@
 # Document Submission Service
 
-HHIMS-facing document submission API. One endpoint, plain JSON in and out —
-no FHIR, no ITI-65 shape here. The Adapter is responsible for taking the
-accepted submission and building/sending the ITI-65 transaction Bundle to the
-Document Repository.
+HHIMS-facing document submission API. This service **is** the Adapter: it
+accepts a document from HHIMS synchronously (plain JSON in and out — no FHIR,
+no ITI-65 shape on this side), then builds/sends the ITI-65 transaction
+Bundle to the Central Document Repository **asynchronously**, on a
+background thread, after already responding to HHIMS. A slow or unreachable
+Repository never blocks or delays the HHIMS-facing response.
 
 ## Run it
 
@@ -60,18 +62,57 @@ document-type choice) and the file itself are genuine user actions.
 (Facility ID) and `encounterId` (Encounter ID) are auto-filled from the
 EMR/HHIMS session context.
 
+`documentTypeCode`/`documentTypeDisplay` are optional — a submission without
+a selected document type is still accepted (stored with a null type).
+
 **What happens after acceptance** — building the ITI-65 transaction Bundle
 (`Patient`, `Binary`, `DocumentReference`, `List`/SubmissionSet) and
-submitting it to the Document Repository — is the **Adapter's** job, not this
-service's. This API does not build or send any FHIR resource.
+submitting it to the Central Document Repository — happens **asynchronously**
+on a background thread pool (`HandoffService`), after this response has
+already been returned to HHIMS. See "Async handoff to the Repository" below.
 
 ### `GET /document` — admin / audit view
 
 Every call to `/document/submit` (accepted or rejected) is persisted and
-listed here, most recent first. The file content itself is **not** stored,
-only its type and size.
+listed here, most recent first, along with the outcome of its handoff to the
+Repository. The file content itself is **not** stored, only its type and
+size.
 
 Optional filters: `?status=success|error`, `?patientPhn=...`
+
+## Async handoff to the Central Document Repository
+
+After a submission is accepted and persisted, `POST /document/submit`
+returns to HHIMS immediately. Separately, `HandoffService.handOffAsync(...)`
+runs on its own thread pool (`handoffExecutor`, 2–8 threads) and calls
+`DocumentRepositoryClient.submit(...)` — the real ITI-65/FHIR build-and-send
+goes here. It retries up to 3 times with a short backoff before giving up.
+
+Each `DocumentSubmission` row tracks the outcome independently of the HHIMS
+acceptance status:
+
+| Field | Meaning |
+|---|---|
+| `handoffStatus` | `pending` (not yet attempted/in flight), `sent`, `failed`, or `null` (submission itself was rejected — no handoff attempted) |
+| `handoffAttempts` | how many attempts were made |
+| `handoffMessage` | outcome detail, e.g. the Repository's rejection reason |
+| `lastHandoffAt` | when the status was last updated |
+
+**Recovery sweep**: every 5 minutes, any row still `pending` more than 10
+minutes after being received (e.g. the service restarted mid-flight) is
+flagged `failed` with an explanatory message. The file content is never
+persisted (see above), so this sweep **cannot resend the file** — it only
+surfaces the stuck submission on the admin page so someone can arrange a
+resubmission from HHIMS.
+
+**Swapping in the real Repository integration**: implement
+`DocumentRepositoryClient` (build the ITI-65 Bundle, call the real FHIR
+endpoint) and register it as the primary `@Component` in place of
+`MockDocumentRepositoryClient`. Nothing in the controller or `HandoffService`
+needs to change. `MockDocumentRepositoryClient` just logs what it would send
+and can simulate failures via `repository.mock.fail-rate` (0.0–1.0) in
+`application.yml`, for exercising the retry/sweep logic before the real
+endpoint exists.
 
 ### `GET /emr-context`, `GET /emr-context/document-types`
 
@@ -92,15 +133,20 @@ dependency in `pom.xml`.
 src/main/java/lk/dolu/docsubmit/
   DocumentSubmissionServiceApplication.java   — Spring Boot entry point
   config/WebConfig.java                       — CORS
+  config/AsyncConfig.java                     — @EnableAsync/@EnableScheduling + handoffExecutor pool
   controller/DocumentSubmissionController.java — POST /document/submit, GET /document
   controller/EmrContextController.java        — demo EMR context + document-type picklist
   dto/DocumentSubmissionRequest.java          — request payload
   dto/DocumentSubmissionResponse.java         — plain success response
   dto/ErrorResponse.java                      — plain error response
-  entity/DocumentSubmission.java              — persisted audit record
+  entity/DocumentSubmission.java              — persisted audit + handoff-status record
   repository/DocumentSubmissionRepository.java
+  service/HandoffService.java                 — @Async handoff + @Scheduled recovery sweep
+  repositoryclient/DocumentRepositoryClient.java        — seam to the Central Document Repository
+  repositoryclient/MockDocumentRepositoryClient.java    — placeholder impl (swap for the real one)
+  repositoryclient/DocumentRepositorySubmissionException.java
 src/main/resources/
   application.yml
   static/index.html   — submission form
-  static/admin.html   — audit log / admin view
+  static/admin.html   — audit log / admin view, with handoff status
 ```

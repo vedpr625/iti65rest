@@ -12,6 +12,7 @@ import lk.dolu.docsubmit.dto.DocumentSubmissionResponse;
 import lk.dolu.docsubmit.dto.ErrorResponse;
 import lk.dolu.docsubmit.entity.DocumentSubmission;
 import lk.dolu.docsubmit.repository.DocumentSubmissionRepository;
+import lk.dolu.docsubmit.service.HandoffService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -31,44 +32,50 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * HHIMS-facing document submission API.
+ * HHIMS-facing document submission API. This service IS the Adapter: it sits
+ * between HHIMS and the hospital's Central Document Repository.
  * <p>
- * POST /document/submit accepts a document with its simple fields and returns
- * a plain JSON success/error response — not a FHIR Bundle, not a
- * transaction-response. HHIMS only needs to know whether the submission was
- * accepted.
+ * POST /document/submit is synchronous from HHIMS's point of view — it
+ * validates, persists an audit row, and returns a plain JSON success/error
+ * response immediately (not a FHIR Bundle, not a transaction-response).
  * <p>
- * What happens after acceptance — building the ITI-65 transaction Bundle
- * (Patient, Binary, DocumentReference, List) and submitting it to the
- * Document Repository — is the Adapter's job, not this service's. This
- * controller does not build or send any FHIR resource; it only validates and
- * records the incoming submission for the Adapter to pick up.
+ * What happens next — building the ITI-65 transaction Bundle and submitting
+ * it to the Central Document Repository — happens asynchronously, on a
+ * background thread, after the HHIMS response has already been sent (see
+ * {@link lk.dolu.docsubmit.service.HandoffService}). HHIMS is never blocked
+ * or slowed by a slow or unreachable Repository.
  * <p>
- * GET /document/submissions is the admin/audit view: every call to
- * /document/submit (successful or rejected) is persisted, so this list is
- * how you see "all the calls" this service has received, without needing an
- * external log aggregator for that basic case. The file content itself
- * (contentBase64) is NOT persisted — only its type and size — to keep this
- * table small and because the file is the Adapter's concern once handed off.
+ * GET /document is the admin/audit view: every call to /document/submit
+ * (successful or rejected) is persisted, along with the outcome of its
+ * handoff to the Repository (handoffStatus: pending/sent/failed), so this
+ * list is how you see "all the calls" this service has received and what
+ * happened to each one, without needing an external log aggregator for that
+ * basic case. The file content itself (contentBase64) is NOT persisted —
+ * only its type and size — to keep this table small; this means a crash
+ * during the handoff cannot be automatically retried with the same file (see
+ * HandoffService's recovery sweep).
  */
 @RestController
 @RequestMapping("/document")
-@Tag(name = "Document submission", description = "HHIMS submits a document; the Adapter does the ITI-65/FHIR work downstream")
+@Tag(name = "Document submission", description = "HHIMS submits a document synchronously; this Adapter forwards it to the Central Document Repository asynchronously")
 public class DocumentSubmissionController {
 
     private final DocumentSubmissionRepository repository;
+    private final HandoffService handoffService;
 
-    public DocumentSubmissionController(DocumentSubmissionRepository repository) {
+    public DocumentSubmissionController(DocumentSubmissionRepository repository, HandoffService handoffService) {
         this.repository = repository;
+        this.handoffService = handoffService;
     }
 
     @Operation(
             summary = "Submit a clinical document",
             description = "HHIMS submits a document with its simple fields (PHN Number, Provider ID, Facility ID, " +
-                    "Encounter ID, document type, and the file itself). Returns a plain JSON acknowledgement — " +
-                    "not a FHIR Bundle. The Adapter is responsible for taking the accepted submission from here, " +
-                    "building the ITI-65 transaction Bundle, and submitting it to the Document Repository. " +
-                    "Every call (accepted or rejected) is recorded and visible via GET /document/submissions.",
+                    "Encounter ID, document type, and the file itself). Returns a plain JSON acknowledgement " +
+                    "immediately — not a FHIR Bundle. This Adapter then builds the ITI-65 transaction Bundle and " +
+                    "submits it to the Central Document Repository asynchronously, on a background thread, so " +
+                    "HHIMS is never blocked waiting on the Repository. " +
+                    "Every call (accepted or rejected) is recorded, along with the handoff outcome, and visible via GET /document.",
             responses = {
                     @ApiResponse(responseCode = "200", description = "Document accepted for submission",
                             content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
@@ -97,6 +104,11 @@ public class DocumentSubmissionController {
         // Adapter's side, not in this service.
         String documentId = UUID.randomUUID().toString();
         persist(documentId, request, "success", "Document accepted for submission");
+
+        // Fire-and-forget: runs on its own thread pool, never blocks or delays
+        // this response to HHIMS, and a slow/failing Repository can never
+        // turn an accepted submission into a timeout for the caller.
+        handoffService.handOffAsync(documentId, request);
 
         DocumentSubmissionResponse response = new DocumentSubmissionResponse(
                 "success", documentId, "Document accepted for submission");
@@ -170,6 +182,10 @@ public class DocumentSubmissionController {
                 message,
                 OffsetDateTime.now(ZoneOffset.ofHoursMinutes(5, 30))
         );
+        // Only an accepted submission gets a Repository handoff attempt.
+        if ("success".equals(status)) {
+            record.setHandoffStatus("pending");
+        }
         repository.save(record);
     }
 }

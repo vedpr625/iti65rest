@@ -31,3 +31,10 @@ springdoc:
     path: /swagger-ui.html
   api-docs:
     path: /v3/api-docs
+
+repository:
+  mock:
+    # 0.0 = always succeed. Set e.g. 0.3 locally to exercise the retry/sweep
+    # logic. Replace MockDocumentRepositoryClient with the real integration
+    # before going live; this setting has no effect once that's done.
+    fail-rate: 0.0

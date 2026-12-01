@@ -95,6 +95,10 @@
   }
   .badge.success { background: var(--success-bg); color: var(--success); }
   .badge.error { background: var(--error-bg); color: var(--error); }
+  .badge.sent { background: var(--success-bg); color: var(--success); }
+  .badge.failed { background: var(--error-bg); color: var(--error); }
+  .badge.pending { background: #fdf3e1; color: #92610f; }
+  .badge.none { background: #eef0f2; color: var(--label-muted); }
   .empty, .loading {
     padding: 40px 0;
     text-align: center;
@@ -109,13 +113,19 @@
   <div class="wrap">
     <div class="card">
       <h1>Document submissions</h1>
-      <p class="subtitle">Every call to POST /document/submit — accepted or rejected. File content itself is not stored, only type and size.</p>
+      <p class="subtitle">Every call to POST /document/submit — accepted or rejected — plus whether this Adapter has handed each one off to the Central Document Repository. File content itself is not stored, only type and size.</p>
 
       <div class="toolbar">
         <select id="statusFilter">
           <option value="">All statuses</option>
           <option value="success">success</option>
           <option value="error">error</option>
+        </select>
+        <select id="handoffFilter">
+          <option value="">All handoff states</option>
+          <option value="pending">pending</option>
+          <option value="sent">sent</option>
+          <option value="failed">failed</option>
         </select>
         <input id="phnFilter" type="text" placeholder="Filter by PHN Number">
         <button id="applyBtn">Apply</button>
@@ -158,7 +168,9 @@ async function load() {
   try {
     const res = await fetch(`${API_BASE}/document?${params.toString()}`);
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const rows = await res.json();
+    let rows = await res.json();
+    const handoff = el('handoffFilter').value;
+    if (handoff) rows = rows.filter(r => r.handoffStatus === handoff);
     render(rows);
   } catch (e) {
     el('tableWrap').innerHTML = `<div class="empty">Could not load submissions: ${escapeHtml(e.message)}</div>`;
@@ -178,6 +190,7 @@ function render(rows) {
     <tr>
       <th>Received</th>
       <th>Status</th>
+      <th>Handoff</th>
       <th>Document ID</th>
       <th>PHN Number</th>
       <th>Provider ID</th>
@@ -193,6 +206,7 @@ function render(rows) {
     <tr>
       <td class="mono">${escapeHtml(fmtTime(r.receivedAt))}</td>
       <td><span class="badge ${r.status === 'success' ? 'success' : 'error'}">${escapeHtml(r.status)}</span></td>
+      <td>${r.handoffStatus ? `<span class="badge ${escapeHtml(r.handoffStatus)}" title="${escapeHtml(r.handoffMessage)}">${escapeHtml(r.handoffStatus)}</span>` : '<span class="badge none">—</span>'}</td>
       <td class="mono">${escapeHtml(r.documentId)}</td>
       <td>${escapeHtml(r.patientPhn)}</td>
       <td>${escapeHtml(r.authorName)}</td>
@@ -210,9 +224,11 @@ function render(rows) {
 el('applyBtn').addEventListener('click', load);
 el('clearBtn').addEventListener('click', () => {
   el('statusFilter').value = '';
+  el('handoffFilter').value = '';
   el('phnFilter').value = '';
   load();
 });
+el('handoffFilter').addEventListener('change', load);
 el('phnFilter').addEventListener('keydown', (e) => { if (e.key === 'Enter') load(); });
 
 load();

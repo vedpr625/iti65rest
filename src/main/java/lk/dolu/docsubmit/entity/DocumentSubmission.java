@@ -14,9 +14,16 @@ import java.time.OffsetDateTime;
  * of what HHIMS sent, not just what succeeded.
  * <p>
  * The actual file content (contentBase64) is deliberately NOT stored here —
- * only contentType and contentLength are kept, to keep this table small and
- * because the file itself is the Adapter's concern once handed off, not an
- * audit-log concern.
+ * only contentType and contentLength are kept, to keep this table small.
+ * This also means the recovery sweep below cannot resend a lost file after a
+ * crash; it can only flag the row as failed for someone to chase up a
+ * resubmission with HHIMS.
+ * <p>
+ * {@code status} records whether HHIMS's submission itself was accepted
+ * ("success"/"error"). {@code handoffStatus} is a separate axis: whether this
+ * Adapter has successfully forwarded an accepted submission on to the
+ * Central Document Repository ("pending"/"sent"/"failed"). Only
+ * {@code status = success} rows ever get a handoff attempted.
  */
 @Entity
 @Table(name = "document_submission")
@@ -44,6 +51,16 @@ public class DocumentSubmission {
 
     @Column(nullable = false)
     private OffsetDateTime receivedAt;
+
+    /** "pending", "sent" or "failed" — null for rows where status != success (no handoff attempted). */
+    private String handoffStatus;
+
+    @Lob
+    private String handoffMessage;
+
+    private int handoffAttempts;
+
+    private OffsetDateTime lastHandoffAt;
 
     public DocumentSubmission() {
     }
@@ -105,4 +122,16 @@ public class DocumentSubmission {
 
     public OffsetDateTime getReceivedAt() { return receivedAt; }
     public void setReceivedAt(OffsetDateTime receivedAt) { this.receivedAt = receivedAt; }
+
+    public String getHandoffStatus() { return handoffStatus; }
+    public void setHandoffStatus(String handoffStatus) { this.handoffStatus = handoffStatus; }
+
+    public String getHandoffMessage() { return handoffMessage; }
+    public void setHandoffMessage(String handoffMessage) { this.handoffMessage = handoffMessage; }
+
+    public int getHandoffAttempts() { return handoffAttempts; }
+    public void setHandoffAttempts(int handoffAttempts) { this.handoffAttempts = handoffAttempts; }
+
+    public OffsetDateTime getLastHandoffAt() { return lastHandoffAt; }
+    public void setLastHandoffAt(OffsetDateTime lastHandoffAt) { this.lastHandoffAt = lastHandoffAt; }
 }
