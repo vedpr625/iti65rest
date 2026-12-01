@@ -1,0 +1,165 @@
+package lk.dolu.docsubmit.repositoryclient;
+
+import lk.dolu.docsubmit.dto.DocumentSubmissionRequest;
+import org.hl7.fhir.r4.model.Bundle;
+import org.hl7.fhir.r4.model.DocumentReference;
+import org.hl7.fhir.r4.model.Identifier;
+import org.hl7.fhir.r4.model.ListResource;
+import org.junit.jupiter.api.Test;
+
+import java.util.Base64;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Checks the built Bundle against the real Central Document Repository's
+ * (vami-plain-fhir) actual, code-level ITI-65 intake requirements — not a
+ * generic MHD reading of the spec, but what that specific server's
+ * ProvideBundleProvider and PointerFhirMapper will actually reject with a
+ * 400, verified by reading those classes directly:
+ * <ul>
+ *   <li>{@code Bundle.type} must be {@code transaction}</li>
+ *   <li>every {@code Bundle.entry.fullUrl} must be a syntactically valid
+ *       {@code urn:uuid:<RFC4122 UUID>} (ProvideBundleProvider#validateFullUrls)</li>
+ *   <li>DocumentReference must carry the {@code consent-accessible}
+ *       extension, or the whole Bundle is rejected before anything is
+ *       stored (PointerFhirMapper#extractConsent)</li>
+ *   <li>the SubmissionSet (List) must carry a {@code uniqueId} identifier
+ *       slice (ProvideBundleProvider#extractSubmissionSetId) and an
+ *       {@code ihe-sourceId} extension with a non-blank value
+ *       (ProvideBundleProvider#requireSourceId)</li>
+ *   <li>the DocumentReference's {@code content.attachment.url} must match
+ *       the Binary entry's {@code fullUrl} exactly, so
+ *       {@code storeDocumentsSlice}/{@code resolveBinaryReference} can
+ *       resolve it</li>
+ * </ul>
+ * This project does not depend on vami-plain-fhir's code directly (it's a
+ * separate deployable service), so this test re-checks the same conditions
+ * those classes enforce rather than calling them — see this project's README
+ * for how this was independently cross-checked against the real
+ * PointerFhirMapper class during development.
+ */
+class Iti65BundleBuilderConformanceTest {
+
+    private static final Pattern URN_UUID_VALUE = Pattern.compile(
+            "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+    private static final String CONSENT_ACCESSIBLE_EXT =
+            "https://dhp.gov.lk/fhir/StructureDefinition/consent-accessible";
+    private static final String SOURCE_ID_EXT =
+            "https://profiles.ihe.net/ITI/MHD/StructureDefinition/ihe-sourceId";
+
+    private final Iti65BundleBuilder builder =
+            new Iti65BundleBuilder("urn:oid:2.25.100000000000000000000000000000000000001");
+
+    private DocumentSubmissionRequest sampleRequest() {
+        DocumentSubmissionRequest req = new DocumentSubmissionRequest();
+        req.setPatientPhn("1234567890");
+        req.setAuthorName("SLMC-12345");
+        req.setFacilityName("Colombo South Teaching Hospital");
+        req.setEncounterId("ENC-2026-00482");
+        req.setDocumentTypeCode("18842-5");
+        req.setDocumentTypeDisplay("Discharge summary");
+        req.setTitle("discharge_summary.pdf");
+        req.setContentType("application/pdf");
+        req.setContentBase64(Base64.getEncoder().encodeToString("hello world".getBytes()));
+        return req;
+    }
+
+    @Test
+    void bundleIsATransaction() {
+        assertEquals(Bundle.BundleType.TRANSACTION, builder.build(sampleRequest()).getType());
+    }
+
+    @Test
+    void everyEntryFullUrlIsAValidUrnUuid() {
+        Bundle bundle = builder.build(sampleRequest());
+        for (Bundle.BundleEntryComponent entry : bundle.getEntry()) {
+            String fullUrl = entry.getFullUrl();
+            assertTrue(fullUrl != null && fullUrl.startsWith("urn:uuid:"),
+                    "entry fullUrl must be urn:uuid:..., was: " + fullUrl);
+            String uuidPart = fullUrl.substring("urn:uuid:".length());
+            assertTrue(URN_UUID_VALUE.matcher(uuidPart).matches(),
+                    "fullUrl '" + fullUrl + "' is not a syntactically valid RFC 4122 UUID");
+        }
+    }
+
+    @Test
+    void documentReferenceHasConsentAccessibleExtension() {
+        DocumentReference dr = documentReference(builder.build(sampleRequest()));
+        var ext = dr.getExtensionByUrl(CONSENT_ACCESSIBLE_EXT);
+        assertTrue(ext != null && ext.hasValue(),
+                "missing consent-accessible extension -- the real Repository rejects the whole "
+                        + "Bundle with a 400 for this (PointerFhirMapper#extractConsent)");
+    }
+
+    @Test
+    void documentReferenceHasExactlyOneContentEntry() {
+        DocumentReference dr = documentReference(builder.build(sampleRequest()));
+        assertEquals(1, dr.getContent().size());
+    }
+
+    @Test
+    void submissionSetHasUniqueIdIdentifierSlice() {
+        ListResource list = submissionSet(builder.build(sampleRequest()));
+        boolean hasUniqueId = list.getIdentifier().stream()
+                .anyMatch(id -> id.getType().getCoding().stream()
+                        .anyMatch(c -> "uniqueId".equals(c.getCode())));
+        assertTrue(hasUniqueId,
+                "SubmissionSet List is missing its uniqueId identifier slice -- the real Repository "
+                        + "rejects the Bundle for this (ProvideBundleProvider#extractSubmissionSetId)");
+    }
+
+    @Test
+    void submissionSetHasIheSourceIdExtensionWithValue() {
+        ListResource list = submissionSet(builder.build(sampleRequest()));
+        var ext = list.getExtensionByUrl(SOURCE_ID_EXT);
+        boolean present = ext != null && ext.getValue() instanceof Identifier id
+                && id.getValue() != null && !id.getValue().isBlank();
+        assertTrue(present,
+                "SubmissionSet List is missing the ihe-sourceId extension, or its value is blank -- "
+                        + "the real Repository rejects the Bundle for this (ProvideBundleProvider#requireSourceId)");
+    }
+
+    @Test
+    void documentReferenceAttachmentUrlMatchesBinaryFullUrl() {
+        Bundle bundle = builder.build(sampleRequest());
+        DocumentReference dr = documentReference(bundle);
+        String attachmentUrl = dr.getContentFirstRep().getAttachment().getUrl();
+        String binaryFullUrl = bundle.getEntry().stream()
+                .filter(e -> e.getResource() instanceof org.hl7.fhir.r4.model.Binary)
+                .map(Bundle.BundleEntryComponent::getFullUrl)
+                .findFirst().orElseThrow();
+        assertEquals(binaryFullUrl, attachmentUrl);
+    }
+
+    @Test
+    void sameSubmissionProducesSameMasterIdentifier_differentEncounterProducesDifferent() {
+        DocumentReference first = documentReference(builder.build(sampleRequest()));
+
+        DocumentSubmissionRequest second = sampleRequest();
+        String firstValue = first.getMasterIdentifier().getValue();
+        String secondValueSameInput = documentReference(builder.build(second)).getMasterIdentifier().getValue();
+        assertEquals(firstValue, secondValueSameInput, "identical submission content must replay, not duplicate");
+
+        DocumentSubmissionRequest differentEncounter = sampleRequest();
+        differentEncounter.setEncounterId("ENC-DIFFERENT");
+        String differentValue = documentReference(builder.build(differentEncounter)).getMasterIdentifier().getValue();
+        assertTrue(!firstValue.equals(differentValue), "a different encounter must not collide with the first");
+    }
+
+    private static DocumentReference documentReference(Bundle bundle) {
+        return bundle.getEntry().stream()
+                .filter(e -> e.getResource() instanceof DocumentReference)
+                .map(e -> (DocumentReference) e.getResource())
+                .findFirst().orElseThrow();
+    }
+
+    private static ListResource submissionSet(Bundle bundle) {
+        return bundle.getEntry().stream()
+                .filter(e -> e.getResource() instanceof ListResource)
+                .map(e -> (ListResource) e.getResource())
+                .findFirst().orElseThrow();
+    }
+}

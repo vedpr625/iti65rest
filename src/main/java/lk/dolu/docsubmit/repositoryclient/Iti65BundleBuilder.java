@@ -4,12 +4,14 @@ import lk.dolu.docsubmit.dto.DocumentSubmissionRequest;
 import org.hl7.fhir.r4.model.Attachment;
 import org.hl7.fhir.r4.model.Base64BinaryType;
 import org.hl7.fhir.r4.model.Binary;
+import org.hl7.fhir.r4.model.BooleanType;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Bundle.BundleEntryComponent;
 import org.hl7.fhir.r4.model.Bundle.BundleEntryRequestComponent;
 import org.hl7.fhir.r4.model.Bundle.HTTPVerb;
 import org.hl7.fhir.r4.model.DocumentReference;
 import org.hl7.fhir.r4.model.Enumerations;
+import org.hl7.fhir.r4.model.Identifier;
 import org.hl7.fhir.r4.model.ListResource;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Reference;
@@ -74,11 +76,39 @@ public class Iti65BundleBuilder {
     private static final String MHD_SUBMISSIONSET_SYSTEM = "https://profiles.ihe.net/ITI/MHD/CodeSystem/MHDlistTypes";
 
     /**
+     * The Central Document Repository (vami-plain-fhir) hard-rejects (400)
+     * any ProvideBundle whose DocumentReference lacks this extension --
+     * see PointerFhirMapper#extractConsent / #requireConsentPresent, called
+     * from ProvideBundleProvider's pre-pass before any Binary is even
+     * uploaded. There is no "default" the Repository will apply; it must be
+     * sent explicitly. This Adapter has no real consent decision to make on
+     * HHIMS's behalf -- HHIMS submits a document meaning "make this
+     * accessible" -- so {@code true} is sent unconditionally. Revisit if/when
+     * HHIMS starts sending its own accessibility/consent flag per document.
+     */
+    private static final String EXT_CONSENT_ACCESSIBLE =
+            "https://dhp.gov.lk/fhir/StructureDefinition/consent-accessible";
+
+    /**
+     * The Repository also hard-rejects (400) any SubmissionSet (List)
+     * missing this extension on its own OID -- see
+     * ProvideBundleProvider#requireSourceId. It identifies which Document
+     * Source *system* made the submission (for audit/troubleshooting), which
+     * is this Adapter itself, not HHIMS or any individual user -- so it
+     * reuses the same home-community OID as masterIdentifier.system below,
+     * the one agreed value this Adapter actually has for "who am I" in MHD
+     * terms.
+     */
+    private static final String EXT_IHE_SOURCE_ID =
+            "https://profiles.ihe.net/ITI/MHD/StructureDefinition/ihe-sourceId";
+
+    /**
      * This Adapter's own identity as an MHD/XDS "home community" -- the
-     * {@code masterIdentifier.system} OID. A placeholder until this
-     * facility/system is actually assigned or registers a real OID (same
-     * pattern as {@code repository.fhir.base-url} in
-     * FhirDocumentRepositoryClient). Configure via env var
+     * {@code masterIdentifier.system} OID, and also what identifies this
+     * Adapter as the submitting system via ihe-sourceId (see above). A
+     * placeholder until this facility/system is actually assigned or
+     * registers a real OID (same pattern as {@code repository.fhir.base-url}
+     * in FhirDocumentRepositoryClient). Configure via env var
      * ADAPTER_HOME_COMMUNITY_ID once a real one exists.
      */
     private final String homeCommunityId;
@@ -119,6 +149,10 @@ public class Iti65BundleBuilder {
         docRef.getMasterIdentifier()
                 .setSystem(homeCommunityId)
                 .setValue(computeMasterIdentifierValue(req));
+        // Mandatory on the Repository's side (see EXT_CONSENT_ACCESSIBLE's
+        // javadoc) -- without this the whole Bundle is rejected with a 400,
+        // before anything is stored.
+        docRef.addExtension(EXT_CONSENT_ACCESSIBLE, new BooleanType(true));
         if (req.getDocumentTypeCode() != null && !req.getDocumentTypeCode().isBlank()) {
             docRef.getType()
                     .addCoding()
@@ -164,6 +198,16 @@ public class Iti65BundleBuilder {
         submissionSet.setSubject(new Reference(patientUuid));
         submissionSet.setDate(now);
         submissionSet.addEntry().setItem(new Reference(docRefUuid));
+        // Mandatory on the Repository's side (see EXT_IHE_SOURCE_ID's
+        // javadoc) -- without this the whole Bundle is rejected with a 400,
+        // before anything is stored.
+        submissionSet.addExtension(EXT_IHE_SOURCE_ID, new Identifier().setValue(homeCommunityId));
+        // uniqueId identifier slice -- ProvideBundleProvider.extractSubmissionSetId
+        // requires exactly this (Identifier.type coding "uniqueId"), and it's
+        // what ITI-66 later groups/searches submissions by.
+        submissionSet.addIdentifier()
+                .setValue("adapter-submissionset-" + UUID.randomUUID())
+                .getType().addCoding().setCode("uniqueId");
 
         // --- Assemble transaction Bundle ----------------------------------
         Bundle bundle = new Bundle();
