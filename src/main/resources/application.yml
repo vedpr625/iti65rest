@@ -23,7 +23,11 @@ spring:
     open-in-view: false
   h2:
     console:
-      enabled: true
+      # Off by default -- it's a full DB admin UI with no auth in front of it,
+      # unsafe to expose on a public port. Enable locally with
+      # --spring.profiles.active=local (see application-local.yml), never in
+      # the deployed container.
+      enabled: false
       path: /h2-console
 
 springdoc:
@@ -31,6 +35,14 @@ springdoc:
     path: /swagger-ui.html
   api-docs:
     path: /v3/api-docs
+
+cors:
+  # Comma-separated list of origins allowed to call this API cross-origin.
+  # Empty by default: the bundled form/admin page is same-origin and
+  # unaffected either way. Set this (env var CORS_ALLOWED_ORIGINS) only if
+  # something on a different origin needs to call the API directly, e.g.
+  # https://hhims.example.lk
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:}
 
 repository:
   # false (default): use FhirDocumentRepositoryClient -- builds the real ITI-65

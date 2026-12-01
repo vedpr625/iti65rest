@@ -21,7 +21,32 @@ The service starts on port **8080**.
 - Submission form: `http://localhost:8080/`
 - Admin / audit log: `http://localhost:8080/admin.html`
 - Swagger UI: `http://localhost:8080/swagger-ui.html`
-- H2 console: `http://localhost:8080/h2-console` (JDBC URL: `jdbc:h2:file:./data/document-submissions`)
+- H2 console: off by default (see "Security notes" below). With
+  `--spring.profiles.active=local`: `http://localhost:8080/h2-console`
+  (JDBC URL: `jdbc:h2:file:./data/document-submissions`)
+
+## Security notes
+
+None of these endpoints currently require authentication — that's a
+deliberate, temporary choice (no auth scheme has been decided yet), not an
+oversight. A few things are hardened regardless:
+
+- **H2 console is disabled by default** (`spring.h2.console.enabled: false`)
+  — it's a full DB admin UI and unsafe to expose with no auth in front of
+  it. Enable it locally only, via `--spring.profiles.active=local`
+  (`application-local.yml`); never in the deployed container.
+- **CORS is closed by default** (`cors.allowed-origins` is empty). The
+  bundled form/admin page is same-origin and works regardless. Set
+  `CORS_ALLOWED_ORIGINS` (comma-separated) only if a caller on a different
+  origin needs to call the API directly.
+- **Every submission is audited, including ones rejected by validation**
+  (e.g. a missing required field) — these previously fell through a gap
+  where Spring's `@Valid` handling bypassed the audit log entirely.
+
+Before this handles real traffic from outside a trusted network, add
+authentication in front of `/document/submit` (e.g. an API key for HHIMS)
+and the admin/Swagger/H2 endpoints (e.g. basic auth) — this was deferred by
+design, not forgotten.
 
 ## Endpoints
 
@@ -146,7 +171,7 @@ dependency in `pom.xml`.
 ```
 src/main/java/lk/dolu/docsubmit/
   DocumentSubmissionServiceApplication.java   — Spring Boot entry point
-  config/WebConfig.java                       — CORS
+  config/WebConfig.java                       — configurable CORS (closed by default)
   config/AsyncConfig.java                     — @EnableAsync/@EnableScheduling + handoffExecutor pool
   controller/DocumentSubmissionController.java — POST /document/submit, GET /document
   controller/EmrContextController.java        — demo EMR context + document-type picklist
@@ -162,7 +187,8 @@ src/main/java/lk/dolu/docsubmit/
   repositoryclient/MockDocumentRepositoryClient.java    — opt-in (repository.use-mock=true), logs only
   repositoryclient/DocumentRepositorySubmissionException.java
 src/main/resources/
-  application.yml
+  application.yml       — defaults (H2 console off, CORS closed)
+  application-local.yml — local-dev overrides (H2 console on)
   static/index.html   — submission form
   static/admin.html   — audit log / admin view, with handoff status
 ```

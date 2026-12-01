@@ -144,6 +144,17 @@ public class DocumentSubmissionController {
                 .findFirst()
                 .map(fe -> fe.getField() + " is required")
                 .orElse("Invalid request");
+
+        // The bound target still carries every field that DID parse/validate
+        // correctly -- only the @NotBlank-violated ones are blank/null. Audit
+        // this rejection too, so a malformed HHIMS request isn't invisible on
+        // the admin page (previously, only business-rule rejections handled
+        // inside submit()'s own body were ever persisted).
+        Object target = ex.getBindingResult().getTarget();
+        if (target instanceof DocumentSubmissionRequest request) {
+            persist(null, request, "error", message);
+        }
+
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(new ErrorResponse(message));
     }
 
