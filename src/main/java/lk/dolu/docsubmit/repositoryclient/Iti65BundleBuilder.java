@@ -208,6 +208,19 @@ public class Iti65BundleBuilder {
         docRef.addAuthor().setDisplay(req.getAuthorName());
         docRef.setCustodian(new Reference().setDisplay(req.getFacilityName()));
 
+        // The viewer-bff groups documents into an encounter card by facility
+        // + day (vami does not return context.encounter -- see DocRefMapper's
+        // class javadoc on the viewer side), reading that facility from
+        // DocumentReference.context.facilityType specifically -- custodian
+        // (set above) is a separate field it does not look at for grouping.
+        // Without this, every document this Adapter submits falls through to
+        // "Other documents / not linked to an encounter" regardless of
+        // encounterId. Found by testing an actual submission end-to-end
+        // against the real viewer, not by inspection.
+        if (req.getFacilityName() != null && !req.getFacilityName().isBlank()) {
+            docRef.getContext().getFacilityType().addCoding().setDisplay(req.getFacilityName());
+        }
+
         DocumentReference.DocumentReferenceContentComponent content =
                 new DocumentReference.DocumentReferenceContentComponent();
         Attachment attachment = new Attachment();
