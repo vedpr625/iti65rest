@@ -75,3 +75,50 @@ repository:
     # 0.0 = always succeed. Set e.g. 0.3 locally to exercise the retry/sweep
     # logic. Only used when repository.use-mock=true.
     fail-rate: 0.0
+
+# ---------------------------------------------------------------------------
+# Orthanc → National Record Locator bridge (hospital-side imaging poller)
+#
+# Disabled by default (imaging.orthanc.enabled=false).  Set the properties
+# below — most conveniently via environment variables in docker-compose or
+# a Kubernetes ConfigMap/Secret — to enable the poller at a hospital that
+# already runs the iti65rest adapter.
+#
+# When enabled, the adapter polls this hospital's Orthanc Changes API every
+# imaging.orthanc.poll-interval-ms milliseconds (default 30 s), detects new
+# StableStudy events, validates the DICOM PatientID as a 10-digit PHN, and
+# pushes a pointer to the National Record Locator via POST /pointer-events.
+# The poll cursor is persisted in the orthanc_cursor table (auto-created by
+# JPA ddl-auto) so a restart resumes without replaying the full history.
+#
+# Example docker-compose env block for hospital-b:
+#   IMAGING_ORTHANC_ENABLED: "true"
+#   IMAGING_ORTHANC_BASE_URL: "http://orthanc:8042"
+#   IMAGING_ORTHANC_WADO_RS_BASE: "https://hospitalb.example.lk/dicom-web"
+#   IMAGING_ORTHANC_FACILITY_HIN: "HIN-HOSPITAL-B"
+#   IMAGING_ORTHANC_FACILITY_NAME: "Hospital B Radiology"
+#   IMAGING_RL_BASE_URL: "https://record-locator.national.lk"
+#   IMAGING_RL_TOKEN: "<keycloak client_credentials token>"  # optional in dev
+# ---------------------------------------------------------------------------
+imaging:
+  orthanc:
+    # Master switch — false means no poller beans are created at startup.
+    enabled: ${IMAGING_ORTHANC_ENABLED:false}
+    # Orthanc REST API base URL reachable from this container, e.g. http://orthanc:8042
+    base-url: ${IMAGING_ORTHANC_BASE_URL:http://orthanc:8042}
+    # Public WADO-RS base used as the contentUrl in the pointer, e.g.
+    # https://hospitalb.example.lk/dicom-web  — must match the host in
+    # viewer-bff's IMAGING_SOURCES so the BFF can route C-MOVE requests.
+    wado-rs-base: ${IMAGING_ORTHANC_WADO_RS_BASE:http://orthanc:8042/dicom-web}
+    # Health Institution Number of this hospital (required when enabled).
+    facility-hin: ${IMAGING_ORTHANC_FACILITY_HIN:UNKNOWN-HIN}
+    # Human-readable facility name shown in the pointer (optional).
+    facility-name: ${IMAGING_ORTHANC_FACILITY_NAME:}
+    # How often to poll Orthanc for new changes (milliseconds).
+    poll-interval-ms: ${IMAGING_ORTHANC_POLL_INTERVAL_MS:30000}
+  rl:
+    # National Record Locator base URL, e.g. http://vami:8080
+    base-url: ${IMAGING_RL_BASE_URL:http://vami:8080}
+    # Optional static Bearer token for the RL's /pointer-events endpoint.
+    # Leave empty when running in dev profile (the RL accepts anonymous calls).
+    token: ${IMAGING_RL_TOKEN:}
