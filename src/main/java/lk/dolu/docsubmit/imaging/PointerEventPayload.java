@@ -1,12 +1,12 @@
 package lk.dolu.docsubmit.imaging;
 
 /**
- * Internal record carrying the fields needed for a {@code POST /pointer-events}
- * call to the National Record Locator.
+ * Internal record carrying the fields needed to build an IHE MHD ITI-65
+ * ProvideBundle for a DICOM imaging study detected by {@link OrthancPoller}.
  *
- * <p>Field names and semantics mirror {@code PointerEventRequest} in
- * record-locator-b6 exactly, so the JSON produced by
- * {@link RecordLocatorClient} maps without a translation layer.
+ * <p>Used by {@link VamiFhirClient} to construct the FHIR Bundle (Patient,
+ * Binary with WADO-RS URL reference, DocumentReference, and SubmissionSet List)
+ * that is POSTed to vami-plain-fhir.
  */
 public record PointerEventPayload(
         /** DICOM StudyInstanceUID — the stable document id on the RL. */

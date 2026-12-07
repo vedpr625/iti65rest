@@ -67,8 +67,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * <ul>
  *   <li><b>ITI-65 — Provide Document Bundle</b>: iti65rest adapter receives a FHIR transaction
  *       Bundle (SubmissionSet List + DocumentReference + Binary) from an EMR/HHIMS and stores it
- *       on the central FHIR repository. The OrthancPoller also drives this path indirectly via
- *       POST /pointer-events on the Record Locator.</li>
+ *       on the central FHIR repository. The OrthancPoller also drives this same path directly
+ *       via VamiFhirClient posting an ITI-65 MHD ProvideBundle to vami-plain-fhir.</li>
  *   <li><b>ITI-66 — Find Document Lists</b>: viewer-bff queries the RL for the patient's
  *       SubmissionSet Lists, confirming what was submitted.</li>
  *   <li><b>ITI-67 — Find Document References</b>: viewer-bff searches
@@ -169,8 +169,8 @@ class ItiTransactionFlowTest {
 
     /**
      * ITI-65 — LOINC modality mapping.
-     * OrthancPoller maps DICOM ModalitiesInStudy to a LOINC code using the same
-     * table as record-locator-b6's OrthancPoller. CT wins in a multi-modality study.
+     * OrthancPoller maps DICOM ModalitiesInStudy to a LOINC code for the ITI-65 Bundle.
+     * CT wins in a multi-modality study.
      */
     @Test @Order(2)
     void iti65_modalityToLoinc_ctWinsInMultiModalityStudy() {
@@ -198,8 +198,8 @@ class ItiTransactionFlowTest {
 
     /**
      * ITI-65 — PHN validation.
-     * Only 10-digit numeric PatientIDs are accepted. This mirrors the @Pattern
-     * constraint on PointerEventRequest.phn in record-locator-b6.
+     * Only 10-digit numeric PatientIDs are accepted.
+     * vami-plain-fhir's PHN_REGEX enforces the same constraint server-side.
      */
     @Test @Order(4)
     void iti65_phnValidation_acceptsOnly10Digits() {
@@ -250,7 +250,7 @@ class ItiTransactionFlowTest {
     }
 
     /**
-     * WADO-RS URL with trailing slash in wado-rs-base — RecordLocatorClient
+     * WADO-RS URL with trailing slash in wado-rs-base — VamiFhirClient
      * and OrthancPoller both strip the trailing slash before appending /studies/.
      */
     @Test @Order(7)
@@ -270,8 +270,8 @@ class ItiTransactionFlowTest {
 
     /**
      * ITI-68 / WADO-RS — the contentUrl in the pointer must use HTTPS.
-     * BinaryProvider in record-locator-b6 rejects http:// contentUrls to prevent
-     * open-redirect attacks, as implemented in BinaryProvider#read (H-7 fix).
+     * vami-plain-fhir's BinaryRedirectInterceptor validates the scheme before
+     * issuing the 307 redirect to prevent open-redirect attacks.
      */
     @Test @Order(8)
     void iti68_contentUrl_mustBeHttps_notHttp() {
@@ -393,20 +393,21 @@ class ItiTransactionFlowTest {
     // ── Live HTTP: mock Orthanc + mock RL ────────────────────────────────────
 
     /**
-     * Live HTTP test — Orthanc → RL pointer event pipeline.
+     * Live HTTP test — Orthanc → vami-plain-fhir ITI-65 ProvideBundle pipeline.
      *
      * Spins up:
      *   • A mock Orthanc at a random port serving one StableStudy + study tags.
-     *   • A mock RL at a random port recording POST /pointer-events calls.
+     *   • A mock vami-plain-fhir at a random port accepting POST /fhir (ITI-65 Bundle).
      *
      * Instantiates OrthancPoller directly (bypassing Spring) and calls poll()
-     * once, then asserts the pointer arrived at the mock RL with the right fields.
+     * once, then asserts the ITI-65 Bundle arrived at the mock server with the
+     * right FHIR resources.
      *
      * This test covers the ITI-65 ingest path end-to-end without the full
      * Spring context (much faster than a @SpringBootTest).
      */
     @Test @Order(13)
-    void liveHttp_orthancPoller_pushesPointerToRL() throws Exception {
+    void liveHttp_orthancPoller_pushesIti65BundleToVami() throws Exception {
         // ── 1. Mock Orthanc server ─────────────────────────────────────────
         try (var orthancServer = new MockHttpServer()) {
             // changes?since=0: one StableStudy
@@ -435,45 +436,82 @@ class ItiTransactionFlowTest {
                     )
             )));
 
-            // ── 2. Mock RL server ──────────────────────────────────────────
-            AtomicReference<Map<String,Object>> capturedPointer = new AtomicReference<>();
-            try (var rlServer = new MockHttpServer()) {
-                rlServer.handle("/pointer-events", req -> {
-                    capturedPointer.set(req.body());
-                    return json(201, Map.of("status", "created"));
+            // ── 2. Mock vami-plain-fhir server accepting ITI-65 Bundle ─────
+            AtomicReference<String> capturedBundleJson = new AtomicReference<>();
+            try (var vamiServer = new MockHttpServer()) {
+                // POST /fhir — the ITI-65 transaction endpoint on vami-plain-fhir
+                vamiServer.handle("/fhir", req -> {
+                    // Capture raw body (stored before deserialization in MockHttpServer)
+                    // The body comes in as a FHIR JSON Bundle; return a 200 transaction-response
+                    capturedBundleJson.set(req.rawBody());
+                    return new MockHttpServer.Response(200,
+                            Map.of("Content-Type", "application/fhir+json"),
+                            "{\"resourceType\":\"Bundle\",\"type\":\"transaction-response\",\"entry\":[]}");
                 });
 
                 // ── 3. Run the poller directly ─────────────────────────────
-                String orthancBase = "http://127.0.0.1:" + orthancServer.port();
-                String rlBase      = "http://127.0.0.1:" + rlServer.port();
-                String wadoRsBase  = orthancBase + "/dicom-web";  // simulated public base
+                String orthancBase  = "http://127.0.0.1:" + orthancServer.port();
+                String vamiFhirBase = "http://127.0.0.1:" + vamiServer.port();
+                String wadoRsBase   = orthancBase + "/dicom-web";  // simulated public base
 
                 OrthancPollerTestHelper.runOnePollCycle(
-                        orthancBase, wadoRsBase, rlBase,
+                        orthancBase, wadoRsBase, vamiFhirBase,
                         FACILITY_HIN, FACILITY_NAME
                 );
 
                 // ── 4. Wait for async delivery (up to 3 s) ────────────────
                 long deadline = System.currentTimeMillis() + 3_000;
-                while (capturedPointer.get() == null && System.currentTimeMillis() < deadline) {
+                while (capturedBundleJson.get() == null && System.currentTimeMillis() < deadline) {
                     Thread.sleep(50);
                 }
 
-                // ── 5. Assert ─────────────────────────────────────────────
-                Map<String, Object> p = capturedPointer.get();
-                assertNotNull(p, "No pointer received — OrthancPoller did not push to mock RL");
+                // ── 5. Parse and assert the ITI-65 FHIR Bundle ────────────
+                assertNotNull(capturedBundleJson.get(),
+                        "No ITI-65 Bundle received — OrthancPoller did not push to mock vami");
 
-                assertAll("ITI-65 live pointer payload",
-                        () -> assertEquals(STUDY_UID,              p.get("id"),          "id = StudyInstanceUID"),
-                        () -> assertEquals(PHN,                    p.get("phn"),         "phn = PatientID"),
-                        () -> assertEquals("ImagingStudy",         p.get("resourceType"),"resourceType"),
-                        () -> assertEquals("18747-6",              p.get("docTypeLoinc"),"docTypeLoinc CT→18747-6"),
-                        () -> assertEquals("application/dicom+json",p.get("contentType"),"contentType"),
-                        () -> assertEquals(FACILITY_HIN,           p.get("facilityHin"), "facilityHin"),
-                        () -> assertEquals(FACILITY_NAME,          p.get("facilityName"),"facilityName"),
-                        () -> assertEquals(wadoRsBase + "/studies/" + STUDY_UID,
-                                p.get("contentUrl"), "contentUrl = wadoRsBase/studies/UID"),
-                        () -> assertEquals("SILVA RANJITH",        p.get("patientName"), "patientName ^ → space")
+                com.fasterxml.jackson.databind.JsonNode bundle =
+                        om.readTree(capturedBundleJson.get());
+                assertEquals("Bundle", bundle.path("resourceType").asText(),
+                        "POST /fhir body must be a FHIR Bundle");
+                assertEquals("transaction", bundle.path("type").asText(),
+                        "Bundle.type must be 'transaction' (MHD ProvideBundle)");
+
+                // Collect resource types from the bundle entries
+                List<String> resourceTypes = new java.util.ArrayList<>();
+                String docRefPhn = null;
+                String attachmentUrl = null;
+                String docTypeLoinc = null;
+                for (com.fasterxml.jackson.databind.JsonNode entry : bundle.path("entry")) {
+                    String rt = entry.path("resource").path("resourceType").asText();
+                    resourceTypes.add(rt);
+                    if ("DocumentReference".equals(rt)) {
+                        // extract LOINC code
+                        docTypeLoinc = entry.path("resource").path("type")
+                                .path("coding").get(0).path("code").asText();
+                        // extract attachment URL
+                        attachmentUrl = entry.path("resource")
+                                .path("content").get(0)
+                                .path("attachment").path("url").asText();
+                    }
+                    if ("Patient".equals(rt)) {
+                        docRefPhn = entry.path("resource")
+                                .path("identifier").get(0).path("value").asText();
+                    }
+                }
+
+                final String finalDocRefPhn = docRefPhn;
+                final String finalAttachmentUrl = attachmentUrl;
+                final String finalDocTypeLoinc = docTypeLoinc;
+                assertAll("ITI-65 MHD ProvideBundle structure",
+                        () -> assertTrue(resourceTypes.contains("Patient"),        "Bundle must contain Patient"),
+                        () -> assertTrue(resourceTypes.contains("Binary"),         "Bundle must contain Binary"),
+                        () -> assertTrue(resourceTypes.contains("DocumentReference"), "Bundle must contain DocumentReference"),
+                        () -> assertTrue(resourceTypes.contains("List"),           "Bundle must contain List (SubmissionSet)"),
+                        () -> assertEquals(PHN, finalDocRefPhn,                   "Patient PHN must equal DICOM PatientID"),
+                        () -> assertEquals("18747-6", finalDocTypeLoinc,          "docTypeLoinc CT→18747-6"),
+                        () -> assertNotNull(finalAttachmentUrl,                   "DocumentReference must have attachment.url"),
+                        () -> assertTrue(finalAttachmentUrl != null
+                                && finalAttachmentUrl.startsWith("urn:uuid:"),    "attachment.url is a Bundle-internal cross-ref (urn:uuid:)")
                 );
             }
         }
@@ -571,7 +609,7 @@ class ItiTransactionFlowTest {
      * <pre>
      * OrthancPoller: orthanc://{studyUID} → PointerEventPayload.contentUrl = wadoRsBase/studies/{studyUID}
      *      ↓
-     * RecordLocatorClient: POST /pointer-events → RL stores pointer.contentUrl
+     * VamiFhirClient: POST /fhir (ITI-65 ProvideBundle) → vami-plain-fhir stores pointer.contentUrl
      *      ↓
      * ITI-67 DocumentReference: DR.content.attachment.url = pointer.contentUrl
      *      ↓
@@ -588,7 +626,7 @@ class ItiTransactionFlowTest {
         // 1. OrthancPoller builds contentUrl
         String contentUrl = WADO_RS_BASE + "/studies/" + STUDY_UID;
 
-        // 2. RL stores it as pointer.contentUrl (unchanged)
+        // 2. vami-plain-fhir stores it as pointer.contentUrl (unchanged)
         String storedContentUrl = contentUrl;
 
         // 3. ITI-67 DR has content.attachment.url = storedContentUrl
@@ -625,7 +663,7 @@ class ItiTransactionFlowTest {
     // ── minimal embedded HTTP server ─────────────────────────────────────────
 
     static class MockHttpServer implements Closeable {
-        record Request(String method, String path, Map<String,Object> body) {}
+        record Request(String method, String path, Map<String,Object> body, String rawBody) {}
         record Response(int status, Map<String,String> headers, String body) {}
 
         private final com.sun.net.httpserver.HttpServer server;
@@ -648,7 +686,8 @@ class ItiTransactionFlowTest {
                 } catch (Exception e) {
                     bodyMap = Map.of();
                 }
-                Request req = new Request(exchange.getRequestMethod(), path, bodyMap);
+                String rawBodyStr = new String(reqBody, StandardCharsets.UTF_8);
+                Request req = new Request(exchange.getRequestMethod(), path, bodyMap, rawBodyStr);
                 // try exact path match, then path-only match
                 var fn = handlers.getOrDefault(path, handlers.get(pathOnly));
                 if (fn == null) {

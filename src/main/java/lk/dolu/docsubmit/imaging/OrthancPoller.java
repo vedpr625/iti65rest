@@ -18,7 +18,8 @@ import java.util.regex.Pattern;
 /**
  * Polls this hospital's Orthanc instance via its Changes API
  * ({@code GET /changes?since=X&limit=100}) and pushes a pointer to the
- * National Record Locator for every {@code StableStudy} event.
+ * national FHIR document registry (vami-plain-fhir) via IHE MHD ITI-65
+ * ProvideBundle for every {@code StableStudy} event.
  *
  * <p>Enabled per-hospital via {@code imaging.orthanc.enabled=true} in the
  * adapter's environment (disabled by default so the adapter starts up without
@@ -33,8 +34,8 @@ import java.util.regex.Pattern;
  *       the "Copy to local" request correctly.</li>
  *   <li>{@code imaging.orthanc.facility-hin} — HIN of this hospital.</li>
  *   <li>{@code imaging.orthanc.facility-name} — display name (optional).</li>
- *   <li>{@code imaging.rl.base-url} — National Record Locator base URL, e.g.
- *       {@code http://record-locator:8080}</li>
+ *   <li>{@code imaging.vami.fhir-base-url} — vami-plain-fhir base URL, e.g.
+ *       {@code http://vami-plain-fhir:8081}</li>
  * </ul>
  *
  * <p>The poll cursor is persisted to the {@code orthanc_cursor} table so a
@@ -53,7 +54,7 @@ public class OrthancPoller {
     private static final String STABLE_STUDY = "StableStudy";
     private static final Pattern PHN_PATTERN = Pattern.compile("\\d{10}");
 
-    // LOINC codes for common modalities — same mapping as record-locator-b6.
+    // LOINC codes for common modalities — maps DICOM ModalitiesInStudy to IHE LOINC document types.
     private static final Set<String> CT = Set.of("CT");
     private static final Set<String> MR = Set.of("MR");
     private static final Set<String> US = Set.of("US");
@@ -74,17 +75,17 @@ public class OrthancPoller {
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
     private final OrthancCursorRepository cursorRepository;
-    private final RecordLocatorClient recordLocatorClient;
+    private final VamiFhirClient vamiFhirClient;
 
     /** In-memory hot copy; persisted to DB after each page. */
     private final AtomicLong since = new AtomicLong(0);
 
     public OrthancPoller(ObjectMapper objectMapper,
                          OrthancCursorRepository cursorRepository,
-                         RecordLocatorClient recordLocatorClient) {
-        this.objectMapper       = objectMapper;
-        this.cursorRepository   = cursorRepository;
-        this.recordLocatorClient = recordLocatorClient;
+                         VamiFhirClient vamiFhirClient) {
+        this.objectMapper    = objectMapper;
+        this.cursorRepository = cursorRepository;
+        this.vamiFhirClient  = vamiFhirClient;
         this.restClient = RestClient.builder().build();
     }
 
@@ -175,11 +176,8 @@ public class OrthancPoller {
                 facilityName.isBlank() ? null : facilityName
         );
 
-        boolean ok = recordLocatorClient.push(payload);
-        if (ok) {
-            log.info("pointer registered: study={} phn=*** facility={}", studyInstanceUid, facilityHin);
-        }
-        // push() already logs on failure — no duplicate log here.
+        // VamiFhirClient.push() logs success and failure — no duplicate log here.
+        vamiFhirClient.push(payload);
     }
 
     /**

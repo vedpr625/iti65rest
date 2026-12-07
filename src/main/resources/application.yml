@@ -77,7 +77,7 @@ repository:
     fail-rate: 0.0
 
 # ---------------------------------------------------------------------------
-# Orthanc → National Record Locator bridge (hospital-side imaging poller)
+# Orthanc → vami-plain-fhir bridge (hospital-side imaging poller)
 #
 # Disabled by default (imaging.orthanc.enabled=false).  Set the properties
 # below — most conveniently via environment variables in docker-compose or
@@ -87,9 +87,12 @@ repository:
 # When enabled, the adapter polls this hospital's Orthanc Changes API every
 # imaging.orthanc.poll-interval-ms milliseconds (default 30 s), detects new
 # StableStudy events, validates the DICOM PatientID as a 10-digit PHN, and
-# pushes a pointer to the National Record Locator via POST /pointer-events.
-# The poll cursor is persisted in the orthanc_cursor table (auto-created by
-# JPA ddl-auto) so a restart resumes without replaying the full history.
+# pushes an IHE MHD ITI-65 ProvideBundle to vami-plain-fhir (POST /fhir).
+# The Binary entry carries a WADO-RS URL reference (no inline bytes) so the
+# actual DICOM data stays in Orthanc and is fetched directly by the viewer
+# via ITI-68 307 redirect. The poll cursor is persisted in the orthanc_cursor
+# table (auto-created by JPA ddl-auto) so a restart resumes without replaying
+# the full history.
 #
 # Example docker-compose env block for hospital-b:
 #   IMAGING_ORTHANC_ENABLED: "true"
@@ -97,8 +100,8 @@ repository:
 #   IMAGING_ORTHANC_WADO_RS_BASE: "https://hospitalb.example.lk/dicom-web"
 #   IMAGING_ORTHANC_FACILITY_HIN: "HIN-HOSPITAL-B"
 #   IMAGING_ORTHANC_FACILITY_NAME: "Hospital B Radiology"
-#   IMAGING_RL_BASE_URL: "https://record-locator.national.lk"
-#   IMAGING_RL_TOKEN: "<keycloak client_credentials token>"  # optional in dev
+#   IMAGING_VAMI_FHIR_BASE_URL: "https://vami-plain-fhir.national.lk"
+#   IMAGING_VAMI_TOKEN: "<keycloak client_credentials token>"  # optional in dev
 # ---------------------------------------------------------------------------
 imaging:
   orthanc:
@@ -106,9 +109,9 @@ imaging:
     enabled: ${IMAGING_ORTHANC_ENABLED:false}
     # Orthanc REST API base URL reachable from this container, e.g. http://orthanc:8042
     base-url: ${IMAGING_ORTHANC_BASE_URL:http://orthanc:8042}
-    # Public WADO-RS base used as the contentUrl in the pointer, e.g.
-    # https://hospitalb.example.lk/dicom-web  — must match the host in
-    # viewer-bff's IMAGING_SOURCES so the BFF can route C-MOVE requests.
+    # Public WADO-RS base used as the contentUrl in the ITI-65 Binary attachment, e.g.
+    # https://hospitalb.example.lk/dicom-web — the viewer fetches the study from
+    # this URL after ITI-68 redirects it there.
     wado-rs-base: ${IMAGING_ORTHANC_WADO_RS_BASE:http://orthanc:8042/dicom-web}
     # Health Institution Number of this hospital (required when enabled).
     facility-hin: ${IMAGING_ORTHANC_FACILITY_HIN:UNKNOWN-HIN}
@@ -116,9 +119,9 @@ imaging:
     facility-name: ${IMAGING_ORTHANC_FACILITY_NAME:}
     # How often to poll Orthanc for new changes (milliseconds).
     poll-interval-ms: ${IMAGING_ORTHANC_POLL_INTERVAL_MS:30000}
-  rl:
-    # National Record Locator base URL, e.g. http://vami:8080
-    base-url: ${IMAGING_RL_BASE_URL:http://vami:8080}
-    # Optional static Bearer token for the RL's /pointer-events endpoint.
-    # Leave empty when running in dev profile (the RL accepts anonymous calls).
-    token: ${IMAGING_RL_TOKEN:}
+  vami:
+    # vami-plain-fhir base URL — ITI-65 bundle is POSTed to {fhir-base-url}/fhir
+    fhir-base-url: ${IMAGING_VAMI_FHIR_BASE_URL:http://vami-plain-fhir:8081}
+    # Optional static Bearer token for vami-plain-fhir.
+    # Leave empty when running in dev profile (vami dev SecurityConfig permits all).
+    token: ${IMAGING_VAMI_TOKEN:}

@@ -1,11 +1,9 @@
 package lk.dolu.docsubmit.imaging;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
 import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.web.client.RestClient;
 
 import javax.sql.DataSource;
 import java.util.Set;
@@ -44,7 +42,7 @@ public class OrthancPollerTestHelper {
     }
 
     /**
-     * Runs one full poll cycle against the given mock Orthanc and RL, without
+     * Runs one full poll cycle against the given mock Orthanc and vami-plain-fhir, without
      * a Spring context. Uses an in-memory H2 database for the cursor table so
      * this call is entirely self-contained.
      *
@@ -55,14 +53,20 @@ public class OrthancPollerTestHelper {
      *   <li>Filter StableStudy events</li>
      *   <li>GET /studies/{id} for each</li>
      *   <li>Build PointerEventPayload</li>
-     *   <li>POST /pointer-events on rlBase via RecordLocatorClient</li>
+     *   <li>POST /fhir on vamiFhirBase via VamiFhirClient (ITI-65 MHD ProvideBundle)</li>
      *   <li>Persist new cursor to H2</li>
      * </ol>
+     *
+     * @param orthancBase   mock Orthanc base URL (e.g. http://127.0.0.1:{port})
+     * @param wadoRsBase    public WADO-RS base used as content URL in the ITI-65 attachment
+     * @param vamiFhirBase  mock vami-plain-fhir base URL (e.g. http://127.0.0.1:{port})
+     * @param facilityHin   facility HIN
+     * @param facilityName  facility display name
      */
     public static void runOnePollCycle(
             String orthancBase,
             String wadoRsBase,
-            String rlBase,
+            String vamiFhirBase,
             String facilityHin,
             String facilityName) {
 
@@ -76,12 +80,15 @@ public class OrthancPollerTestHelper {
 
         OrthancCursorRepository cursor = new OrthancCursorRepository(jdbc);
 
-        // ── RecordLocatorClient ───────────────────────────────────────────
-        RecordLocatorClient rlClient = new RecordLocatorClient(
-                new ObjectMapper(), rlBase, "");   // empty token for dev/test
+        // ── VamiFhirClient ────────────────────────────────────────────────
+        // homeCommunityId can be any placeholder for tests
+        VamiFhirClient vamiClient = new VamiFhirClient(
+                vamiFhirBase, "",
+                "urn:oid:2.25.test-only");
 
         // ── OrthancPoller via ReflectionTestUtils ─────────────────────────
-        OrthancPoller poller = new OrthancPoller(new ObjectMapper(), cursor, rlClient);
+        OrthancPoller poller = new OrthancPoller(
+                new com.fasterxml.jackson.databind.ObjectMapper(), cursor, vamiClient);
         ReflectionTestUtils.setField(poller, "orthancBaseUrl", orthancBase);
         ReflectionTestUtils.setField(poller, "wadoRsBase",     wadoRsBase);
         ReflectionTestUtils.setField(poller, "facilityHin",    facilityHin);
