@@ -90,7 +90,7 @@ public class OrthancPoller {
     }
 
     @PostConstruct
-    void loadCursor() {
+    public void loadCursor() {
         if (orthancBaseUrl != null && !orthancBaseUrl.startsWith("https://")) {
             log.warn("imaging.orthanc.base-url '{}' is not HTTPS — patient data may be in plain text in transit",
                     orthancBaseUrl);
@@ -101,7 +101,7 @@ public class OrthancPoller {
     }
 
     @Scheduled(fixedDelayString = "${imaging.orthanc.poll-interval-ms:30000}")
-    void poll() {
+    public void poll() {
         boolean done = false;
         while (!done) {
             JsonNode page;

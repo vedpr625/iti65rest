@@ -93,6 +93,13 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <!-- Repackage to an -exec classifier so the plain jar
+                         (with classes at the top level, not under BOOT-INF/)
+                         is what gets installed to the local Maven repo and is
+                         usable as a test-scoped dependency from vami-plain-fhir. -->
+                    <classifier>exec</classifier>
+                </configuration>
             </plugin>
         </plugins>
     </build>
