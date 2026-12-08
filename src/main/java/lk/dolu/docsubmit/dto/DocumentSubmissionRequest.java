@@ -63,19 +63,26 @@ public class DocumentSubmissionRequest {
     private String contentBase64;
 
     /**
-     * When the clinical service/encounter occurred, in ISO-8601 format (e.g. "2024-11-15" or
-     * "2024-11-15T14:30:00Z"). Optional — when supplied, stored as
+     * The date/time the document was created or the clinical event occurred, in ISO-8601 format
+     * (e.g. "2024-11-15" or "2024-11-15T14:30:00Z"). Optional — when supplied, stored as
      * DocumentReference.context.period.start in the ITI-65 Bundle, so the BFF can show the
-     * actual service date in the timeline rather than the submission timestamp.
+     * actual document/event date in the timeline rather than the submission timestamp.
      * When absent the BFF falls back to DocumentReference.date (indexing time).
      */
-    @Schema(description = "Clinical service date (ISO-8601 date or date-time). When supplied, stored as " +
-            "DocumentReference.context.period.start in the ITI-65 Bundle. " +
+    /**
+     * The date/time the document was created or the clinical event occurred, in ISO-8601 format
+     * (e.g. "2024-11-15" or "2024-11-15T14:30:00Z"). Optional — when supplied, stored as
+     * DocumentReference.context.period.start in the ITI-65 Bundle, so the BFF can show the
+     * actual document/event date in the timeline rather than the submission timestamp.
+     * When absent the BFF falls back to DocumentReference.date (indexing time).
+     */
+    @Schema(description = "Date/time the document was created or the clinical event occurred (ISO-8601 date or date-time). " +
+            "When supplied, stored as DocumentReference.context.period.start in the ITI-65 Bundle. " +
             "Examples: \"2024-11-15\" or \"2024-11-15T14:30:00Z\". Optional.",
             example = "2024-11-15T14:30:00Z")
     @Pattern(regexp = "^\\d{4}-\\d{2}-\\d{2}(T.*)?$",
-             message = "serviceDate must be an ISO-8601 date or date-time (e.g. '2024-11-15' or '2024-11-15T14:30:00Z')")
-    private String serviceDate;
+             message = "uploadDateTime must be an ISO-8601 date or date-time (e.g. '2024-11-15' or '2024-11-15T14:30:00Z')")
+    private String uploadDateTime;
 
     public String getPatientPhn() { return patientPhn; }
     public void setPatientPhn(String patientPhn) { this.patientPhn = patientPhn; }
@@ -104,6 +111,6 @@ public class DocumentSubmissionRequest {
     public String getContentBase64() { return contentBase64; }
     public void setContentBase64(String contentBase64) { this.contentBase64 = contentBase64; }
 
-    public String getServiceDate() { return serviceDate; }
-    public void setServiceDate(String serviceDate) { this.serviceDate = serviceDate; }
+    public String getUploadDateTime() { return uploadDateTime; }
+    public void setUploadDateTime(String uploadDateTime) { this.uploadDateTime = uploadDateTime; }
 }

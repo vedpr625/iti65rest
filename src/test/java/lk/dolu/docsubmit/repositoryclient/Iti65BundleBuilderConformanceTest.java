@@ -206,10 +206,10 @@ class Iti65BundleBuilderConformanceTest {
     @Test
     void serviceDateIsParsedAndSetAsPeriodStart_whenSupplied() {
         DocumentSubmissionRequest req = sampleRequest();
-        req.setServiceDate("2024-11-15T14:30:00Z");
+        req.setUploadDateTime("2024-11-15T14:30:00Z");
         DocumentReference dr = documentReference(builder.build(req));
         assertTrue(dr.getContext().getPeriod().hasStart(),
-                "context.period.start must be set when serviceDate is supplied");
+                "context.period.start must be set when uploadDateTime is supplied");
         // FHIR DateTimeType preserves the offset; just verify the date portion is correct
         assertTrue(dr.getContext().getPeriod().getStartElement().getValueAsString()
                 .startsWith("2024-11-15"), "period.start should be on the requested date");
@@ -218,7 +218,7 @@ class Iti65BundleBuilderConformanceTest {
     @Test
     void serviceDateDateOnly_isParsedAsMidnightUtc() {
         DocumentSubmissionRequest req = sampleRequest();
-        req.setServiceDate("2024-11-15");
+        req.setUploadDateTime("2024-11-15");
         DocumentReference dr = documentReference(builder.build(req));
         assertTrue(dr.getContext().getPeriod().hasStart());
         // Date-only is treated as midnight UTC

@@ -213,7 +213,7 @@ public class Iti65BundleBuilder {
         // correct "clinical event date" for ITI-67 date searches.
         // Falls back gracefully: if serviceDate is absent, period is left unset and the BFF uses
         // DocumentReference.date (indexing/submission time) instead.
-        Instant serviceInstant = parseServiceDate(req.getServiceDate());
+        Instant serviceInstant = parseServiceDate(req.getUploadDateTime());
         if (serviceInstant != null) {
             docRef.getContext().getPeriod().setStartElement(
                     new DateTimeType(Date.from(serviceInstant)));
