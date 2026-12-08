@@ -8,7 +8,7 @@ RUN mvn -q -B clean package -DskipTests
 
 FROM eclipse-temurin:21-jre-jammy
 WORKDIR /app
-COPY --from=build /build/target/document-submission-service.jar app.jar
+COPY --from=build /build/target/document-submission-service-exec.jar app.jar
 
 # Data directory for the H2 file-based database — mount this as a volume so
 # the audit log survives container restarts/recreation, not just JVM restarts.
