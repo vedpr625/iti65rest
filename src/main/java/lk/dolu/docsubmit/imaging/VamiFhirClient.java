@@ -228,7 +228,11 @@ public class VamiFhirClient {
         // The WADO-RS URL — stored as the pointer's contentUrl by vami-plain-fhir
         // when it resolves this Bundle-internal reference during ingest.
         // ITI-68 Binary retrieve will 307-redirect the viewer to this URL.
-        attachment.setUrl(binaryUuid); // Bundle-internal cross-ref to the Binary entry
+        // Set the WADO-RS URL directly on the attachment so vami-plain-fhir
+        // stores it as the pointer's contentUrl. Using the bundle-internal
+        // urn:uuid: ref left contentUrl unresolved (stored as "urn:uuid:…"),
+        // causing the DocumentReference FHIR query to return total=0.
+        attachment.setUrl(p.contentUrl()); // WADO-RS study URL (direct, not bundle-internal ref)
         attachment.setTitle(p.resourceType() + " / " + p.docTypeLoinc());
         content.setAttachment(attachment);
         docRef.addContent(content);
