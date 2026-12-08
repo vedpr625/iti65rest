@@ -4,6 +4,7 @@ import lk.dolu.docsubmit.dto.DocumentSubmissionRequest;
 import org.hl7.fhir.r4.model.Attachment;
 import org.hl7.fhir.r4.model.Base64BinaryType;
 import org.hl7.fhir.r4.model.Binary;
+import org.hl7.fhir.r4.model.DateTimeType;
 import org.hl7.fhir.r4.model.BooleanType;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Bundle.BundleEntryComponent;
@@ -23,6 +24,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Date;
 import java.util.HexFormat;
 import java.util.UUID;
@@ -205,6 +208,16 @@ public class Iti65BundleBuilder {
         }
         docRef.setSubject(new Reference(patientUuid));
         docRef.setDate(now);
+        // context.period.start = when the clinical service occurred (from HHIMS serviceDate field).
+        // The BFF's DocRefMapper reads this for the timeline date column, and it is the semantically
+        // correct "clinical event date" for ITI-67 date searches.
+        // Falls back gracefully: if serviceDate is absent, period is left unset and the BFF uses
+        // DocumentReference.date (indexing/submission time) instead.
+        Instant serviceInstant = parseServiceDate(req.getServiceDate());
+        if (serviceInstant != null) {
+            docRef.getContext().getPeriod().setStartElement(
+                    new DateTimeType(Date.from(serviceInstant)));
+        }
         docRef.addAuthor().setDisplay(req.getAuthorName());
         docRef.setCustodian(new Reference().setDisplay(req.getFacilityName()));
 
@@ -278,6 +291,37 @@ public class Iti65BundleBuilder {
         addEntry(bundle, listUuid, submissionSet, "List");
 
         return bundle;
+    }
+
+    /**
+     * Parses the optional HHIMS {@code serviceDate} field to an {@link Instant}.
+     * Accepts:
+     * <ul>
+     *   <li>ISO-8601 date-time with offset: {@code 2024-11-15T14:30:00Z} or
+     *       {@code 2024-11-15T14:30:00+05:30}</li>
+     *   <li>ISO-8601 local date-time (no offset): {@code 2024-11-15T14:30:00} — treated as UTC</li>
+     *   <li>ISO-8601 date only: {@code 2024-11-15} — treated as midnight UTC</li>
+     * </ul>
+     * Returns {@code null} when the string is null, blank, or unparseable, so the caller can
+     * skip setting {@code context.period.start} and let the BFF fall back to the indexing date.
+     */
+    static Instant parseServiceDate(String serviceDate) {
+        if (serviceDate == null || serviceDate.isBlank()) return null;
+        try {
+            // Try full ISO-8601 date-time first (with or without offset)
+            return java.time.OffsetDateTime.parse(serviceDate).toInstant();
+        } catch (DateTimeParseException ignored) { /* fall through */ }
+        try {
+            // Local date-time with no offset — treat as UTC
+            return java.time.LocalDateTime.parse(serviceDate)
+                    .toInstant(java.time.ZoneOffset.UTC);
+        } catch (DateTimeParseException ignored) { /* fall through */ }
+        try {
+            // Date only — midnight UTC
+            return LocalDate.parse(serviceDate)
+                    .atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+        } catch (DateTimeParseException ignored) { /* fall through */ }
+        return null;
     }
 
     /**

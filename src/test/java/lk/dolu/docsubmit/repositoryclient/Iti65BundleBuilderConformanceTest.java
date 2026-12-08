@@ -8,10 +8,14 @@ import org.hl7.fhir.r4.model.Identifier;
 import org.hl7.fhir.r4.model.ListResource;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.Base64;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -197,6 +201,67 @@ class Iti65BundleBuilderConformanceTest {
         String differentBinaryId = binaryEntry(builder.build(differentContent)).getIdElement().getIdPart();
 
         assertTrue(!firstBinaryId.equals(differentBinaryId));
+    }
+
+    @Test
+    void serviceDateIsParsedAndSetAsPeriodStart_whenSupplied() {
+        DocumentSubmissionRequest req = sampleRequest();
+        req.setServiceDate("2024-11-15T14:30:00Z");
+        DocumentReference dr = documentReference(builder.build(req));
+        assertTrue(dr.getContext().getPeriod().hasStart(),
+                "context.period.start must be set when serviceDate is supplied");
+        // FHIR DateTimeType preserves the offset; just verify the date portion is correct
+        assertTrue(dr.getContext().getPeriod().getStartElement().getValueAsString()
+                .startsWith("2024-11-15"), "period.start should be on the requested date");
+    }
+
+    @Test
+    void serviceDateDateOnly_isParsedAsMidnightUtc() {
+        DocumentSubmissionRequest req = sampleRequest();
+        req.setServiceDate("2024-11-15");
+        DocumentReference dr = documentReference(builder.build(req));
+        assertTrue(dr.getContext().getPeriod().hasStart());
+        // Date-only is treated as midnight UTC
+        assertTrue(dr.getContext().getPeriod().getStartElement().getValueAsString()
+                .startsWith("2024-11-15"), "period.start should be on the requested date");
+    }
+
+    @Test
+    void serviceDateAbsent_periodStartIsNotSet() {
+        DocumentSubmissionRequest req = sampleRequest();
+        // serviceDate is not set
+        DocumentReference dr = documentReference(builder.build(req));
+        assertFalse(dr.getContext().getPeriod().hasStart(),
+                "context.period.start must not be set when serviceDate is absent");
+    }
+
+    @Test
+    void parseServiceDate_handlesAllCases() {
+        // Full ISO-8601 with offset
+        Instant utc = Iti65BundleBuilder.parseServiceDate("2024-11-15T14:30:00Z");
+        assertNotNull(utc);
+        assertEquals("2024-11-15T14:30:00Z", utc.toString());
+
+        // With timezone offset
+        Instant withOffset = Iti65BundleBuilder.parseServiceDate("2024-11-15T20:00:00+05:30");
+        assertNotNull(withOffset);
+        assertEquals("2024-11-15T14:30:00Z", withOffset.toString());
+
+        // Local date-time (no offset) → treated as UTC
+        Instant local = Iti65BundleBuilder.parseServiceDate("2024-11-15T14:30:00");
+        assertNotNull(local);
+        assertEquals("2024-11-15T14:30:00Z", local.toString());
+
+        // Date only → midnight UTC
+        Instant dateOnly = Iti65BundleBuilder.parseServiceDate("2024-11-15");
+        assertNotNull(dateOnly);
+        assertEquals("2024-11-15T00:00:00Z", dateOnly.toString());
+
+        // Null / blank / bad → null (graceful fallback)
+        assertNull(Iti65BundleBuilder.parseServiceDate(null));
+        assertNull(Iti65BundleBuilder.parseServiceDate(""));
+        assertNull(Iti65BundleBuilder.parseServiceDate("   "));
+        assertNull(Iti65BundleBuilder.parseServiceDate("not-a-date"));
     }
 
     private static Binary binaryEntry(Bundle bundle) {
