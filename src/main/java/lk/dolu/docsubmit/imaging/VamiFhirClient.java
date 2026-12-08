@@ -200,10 +200,16 @@ public class VamiFhirClient {
         // resolves this cross-reference to find the Patient and then its PHN.
         docRef.setSubject(new Reference(patientUuid));
         docRef.setDate(now);
-        if (p.facilityName() != null && !p.facilityName().isBlank()) {
-            docRef.getCustodian().setDisplay(p.facilityName());
-            docRef.getContext().getFacilityType().addCoding().setDisplay(p.facilityName());
-        }
+        // Always set facilityType so the BFF can group by facility in the timeline.
+        // facilityHin goes in as code (used by DocRefMapper for encounterKey grouping);
+        // facilityName goes in as display (shown to the clinician). If name is blank,
+        // the HIN doubles as display so the facility column is never empty.
+        String facilityDisplay = (p.facilityName() != null && !p.facilityName().isBlank())
+                ? p.facilityName() : p.facilityHin();
+        docRef.getCustodian().setDisplay(facilityDisplay);
+        docRef.getContext().getFacilityType().addCoding()
+                .setCode(p.facilityHin())
+                .setDisplay(facilityDisplay);
 
         DocumentReference.DocumentReferenceContentComponent content =
                 new DocumentReference.DocumentReferenceContentComponent();
