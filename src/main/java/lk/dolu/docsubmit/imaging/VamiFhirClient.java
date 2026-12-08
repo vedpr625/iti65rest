@@ -97,6 +97,7 @@ public class VamiFhirClient {
                 ? fhirBaseUrl.substring(0, fhirBaseUrl.length() - 1)
                 : fhirBaseUrl;
         this.homeCommunityId = homeCommunityId;
+        log.info("VamiFhirClient initialised — ITI-65 bundles will be POSTed to {}/fhir", this.fhirBaseUrl);
         this.fhirJsonParser = FhirContext.forR4().newJsonParser().setPrettyPrint(false);
 
         RestClient.Builder builder = RestClient.builder();
@@ -132,7 +133,7 @@ public class VamiFhirClient {
                                 + res.getStatusCode().value()
                                 + " for study " + payload.id() + ": " + excerpt);
                     })
-                    .toBodilessEntity();
+                    .toEntity(String.class);
             log.info("ITI-65 pointer registered: study={} phn=*** facility={}",
                     payload.id(), payload.facilityHin());
             return true;
