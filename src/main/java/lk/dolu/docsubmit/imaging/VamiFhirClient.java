@@ -250,8 +250,14 @@ public class VamiFhirClient {
                 new Identifier().setValue(homeCommunityId));
         // uniqueId identifier slice — required by ProvideBundleProvider
         // #extractSubmissionSetId. StudyInstanceUID makes it deterministic.
+        // Truncated to 64 chars to fit vami-plain-fhir's submission_set_id
+        // varchar(64) column: use last 42 chars of the StudyInstanceUID so the
+        // most specific suffix is preserved and the total stays ≤ 64.
+        String studyIdSuffix = p.id().length() > 42
+                ? p.id().substring(p.id().length() - 42)
+                : p.id();
         submissionSet.addIdentifier()
-                .setValue("imaging-submissionset-" + p.id())
+                .setValue("img-ss-" + studyIdSuffix)
                 .getType().addCoding().setCode("uniqueId");
 
         // ── Assemble transaction Bundle ────────────────────────────────────────
