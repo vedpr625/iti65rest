@@ -11,6 +11,13 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 import jakarta.annotation.PostConstruct;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
@@ -152,6 +159,8 @@ public class OrthancPoller {
         String phn              = patientTags.path("PatientID").asText("").strip();
         String patientName      = patientTags.path("PatientName").asText("").strip();
         String modalities       = mainTags.path("ModalitiesInStudy").asText("");
+        String studyDate        = mainTags.path("StudyDate").asText("").strip();
+        String studyTime        = mainTags.path("StudyTime").asText("").strip();
 
         if (studyInstanceUid.isBlank() || phn.isBlank()) {
             log.warn("study {} missing StudyInstanceUID or PatientID, skipping", orthancStudyId);
@@ -173,11 +182,36 @@ public class OrthancPoller {
                 wadoRsBase.endsWith("/") ? wadoRsBase.substring(0, wadoRsBase.length() - 1) + "/studies/" + studyInstanceUid
                         : wadoRsBase + "/studies/" + studyInstanceUid,
                 facilityHin,
-                facilityName.isBlank() ? null : facilityName
+                facilityName.isBlank() ? null : facilityName,
+                parseStudyDateTime(studyDate, studyTime)
         );
 
         // VamiFhirClient.push() logs success and failure — no duplicate log here.
         vamiFhirClient.push(payload);
+    }
+
+    /**
+     * Parses DICOM StudyDate (YYYYMMDD) + StudyTime (HHMMSS or HHMMSS.ffffff),
+     * both in UTC (Orthanc normalises to UTC internally).
+     * Returns null if StudyDate is absent or unparseable — the BFF then falls
+     * back to DocumentReference.date (indexing time).
+     */
+    static Instant parseStudyDateTime(String studyDate, String studyTime) {
+        if (studyDate == null || studyDate.length() != 8) return null;
+        try {
+            LocalDate date = LocalDate.parse(studyDate, DateTimeFormatter.BASIC_ISO_DATE);
+            LocalTime time = LocalTime.MIDNIGHT;
+            if (studyTime != null && studyTime.length() >= 6) {
+                // HHMMSS or HHMMSS.ffffff — take only the first 6 chars for the time part
+                String hms = studyTime.substring(0, 6);
+                try { time = LocalTime.parse(hms, DateTimeFormatter.ofPattern("HHmmss")); }
+                catch (DateTimeParseException ignored) { /* keep MIDNIGHT */ }
+            }
+            return LocalDateTime.of(date, time).toInstant(ZoneOffset.UTC);
+        } catch (DateTimeParseException e) {
+            log.debug("could not parse StudyDate='{}' StudyTime='{}': {}", studyDate, studyTime, e.getMessage());
+            return null;
+        }
     }
 
     /**

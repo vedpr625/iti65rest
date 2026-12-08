@@ -149,7 +149,8 @@ class ItiTransactionFlowTest {
                 "application/dicom+json",
                 WADO_RS_STUDY_URL,
                 FACILITY_HIN,
-                FACILITY_NAME
+                FACILITY_NAME,
+                java.time.Instant.parse("2024-11-15T14:30:22Z")
         );
 
         assertAll("ITI-65 pointer payload mandatory fields",
@@ -622,6 +623,33 @@ class ItiTransactionFlowTest {
      * </pre>
      */
     @Test @Order(16)
+    void parseStudyDateTime_handlesAllCases() {
+        // Full date + time
+        java.time.Instant full = OrthancPoller.parseStudyDateTime("20241115", "143022.000000");
+        assertNotNull(full);
+        assertEquals("2024-11-15T14:30:22Z", full.toString());
+
+        // Date only (no time → midnight UTC)
+        java.time.Instant dateOnly = OrthancPoller.parseStudyDateTime("20241115", "");
+        assertNotNull(dateOnly);
+        assertEquals("2024-11-15T00:00:00Z", dateOnly.toString());
+
+        // Null time field
+        java.time.Instant nullTime = OrthancPoller.parseStudyDateTime("20241115", null);
+        assertNotNull(nullTime);
+        assertEquals("2024-11-15T00:00:00Z", nullTime.toString());
+
+        // Blank date → null (no crash)
+        assertNull(OrthancPoller.parseStudyDateTime("", "143022"));
+
+        // Null date → null
+        assertNull(OrthancPoller.parseStudyDateTime(null, "143022"));
+
+        // Garbage date → null
+        assertNull(OrthancPoller.parseStudyDateTime("BADDATE", "143022"));
+    }
+
+    @Test @Order(17)
     void fullChain_wadoRsUrl_threadsCorrectlyThroughAllHops() {
         // 1. OrthancPoller builds contentUrl
         String contentUrl = WADO_RS_BASE + "/studies/" + STUDY_UID;

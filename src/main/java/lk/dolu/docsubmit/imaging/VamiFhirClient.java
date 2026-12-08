@@ -4,6 +4,7 @@ import ca.uhn.fhir.context.FhirContext;
 import ca.uhn.fhir.parser.IParser;
 import org.hl7.fhir.r4.model.Attachment;
 import org.hl7.fhir.r4.model.BooleanType;
+import org.hl7.fhir.r4.model.DateTimeType;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Bundle.BundleEntryComponent;
 import org.hl7.fhir.r4.model.Bundle.BundleEntryRequestComponent;
@@ -200,6 +201,15 @@ public class VamiFhirClient {
         // resolves this cross-reference to find the Patient and then its PHN.
         docRef.setSubject(new Reference(patientUuid));
         docRef.setDate(now);
+        // context.period.start = when the study was actually performed (DICOM StudyDate+Time).
+        // The BFF's DocRefMapper reads this for the timeline date column when date is absent,
+        // and it is the semantically correct "clinical event date" for ITI-67 date searches.
+        // Falls back gracefully: if studyDateTime is null, period is left unset and the BFF
+        // uses DocumentReference.date (indexing time) instead.
+        if (p.studyDateTime() != null) {
+            docRef.getContext().getPeriod().setStartElement(
+                    new DateTimeType(java.util.Date.from(p.studyDateTime())));
+        }
         // Always set facilityType so the BFF can group by facility in the timeline.
         // facilityHin goes in as code (used by DocRefMapper for encounterKey grouping);
         // facilityName goes in as display (shown to the clinician). If name is blank,

@@ -26,5 +26,12 @@ public record PointerEventPayload(
         /** Health Institution Number of this hospital (from config). */
         String facilityHin,
         /** Human-readable facility name (from config). Null if not set. */
-        String facilityName
+        String facilityName,
+        /**
+         * When the study was performed, parsed from DICOM StudyDate (YYYYMMDD) +
+         * StudyTime (HHMMSS.ffffff), both in UTC as Orthanc stores them.
+         * Null if Orthanc did not supply StudyDate (some legacy scanners omit it).
+         * Stored as DocumentReference.context.period.start.
+         */
+        java.time.Instant studyDateTime
 ) {}
