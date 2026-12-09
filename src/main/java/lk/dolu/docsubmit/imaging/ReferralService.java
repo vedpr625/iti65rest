@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lk.dolu.docsubmit.config.ServiceClock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
@@ -47,6 +48,7 @@ public class ReferralService {
     private final String orthanc, peer, vamiBase, vamiToken;
     private final boolean checkConsent;
 
+    @Autowired
     public ReferralService(ReferralJobRepository repo,
                            @Value("${imaging.orthanc.base-url:http://orthanc:8042}") String orthanc,
                            @Value("${imaging.referral.peer-name:central}") String peer,
