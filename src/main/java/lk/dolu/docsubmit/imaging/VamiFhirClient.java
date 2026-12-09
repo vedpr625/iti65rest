@@ -83,10 +83,33 @@ public class VamiFhirClient {
     private static final String EXT_IHE_SOURCE_ID =
             "https://profiles.ihe.net/ITI/MHD/StructureDefinition/ihe-sourceId";
 
+    /**
+     * Optional namespace for this poller's pointer keys, e.g. {@code central}.
+     *
+     * <p>vami-plain-fhir treats {@code DocumentReference.masterIdentifier.value} as the
+     * document's global identity (the system part is ignored) and rejects a second CURRENT
+     * pointer with the same value but different content. The default key is
+     * {@code imaging-<StudyInstanceUID>}, so a study that exists on two Orthancs with the
+     * same UID (a referral copy pushed from a hospital to Central) would be rejected when
+     * the second Orthanc's poller registers it.
+     *
+     * <p>Empty (default) keeps the original keys exactly. A non-empty value gives
+     * {@code imaging-<prefix>-<uid>} and {@code img-ss-<prefix>-<uid tail>}, so the copy gets
+     * its own pointer next to the source hospital's pointer.
+     */
+    @Value("${imaging.orthanc.pointer-key-prefix:}")
+    private String pointerKeyPrefix = "";
+
     private final RestClient restClient;
     private final IParser fhirJsonParser;
     private final String fhirBaseUrl;
     private final String homeCommunityId;
+
+    /** {@code "<prefix>-"} when a prefix is configured, otherwise the empty string. */
+    private String keyNamespace() {
+        String x = pointerKeyPrefix == null ? "" : pointerKeyPrefix.strip();
+        return x.isEmpty() ? "" : x + "-";
+    }
 
     public VamiFhirClient(
             @Value("${imaging.vami.fhir-base-url}") String fhirBaseUrl,
@@ -191,7 +214,7 @@ public class VamiFhirClient {
         docRef.setStatus(Enumerations.DocumentReferenceStatus.CURRENT);
         docRef.getMasterIdentifier()
                 .setSystem(homeCommunityId)
-                .setValue("imaging-" + p.id()); // StudyInstanceUID is the global dedup key
+                .setValue("imaging-" + keyNamespace() + p.id()); // StudyInstanceUID (+ optional namespace) is the global dedup key
         docRef.addExtension(EXT_CONSENT_ACCESSIBLE, new BooleanType(true));
         docRef.getType()
                 .addCoding()
@@ -258,11 +281,14 @@ public class VamiFhirClient {
         // Truncated to 64 chars to fit vami-plain-fhir's submission_set_id
         // varchar(64) column: use last 42 chars of the StudyInstanceUID so the
         // most specific suffix is preserved and the total stays ≤ 64.
-        String studyIdSuffix = p.id().length() > 42
-                ? p.id().substring(p.id().length() - 42)
+        // With no key namespace configured this is exactly the original id (42-char tail).
+        String ssHead = "img-ss-" + keyNamespace();
+        int maxTail = Math.min(42, 64 - ssHead.length());
+        String studyIdSuffix = p.id().length() > maxTail
+                ? p.id().substring(p.id().length() - maxTail)
                 : p.id();
         submissionSet.addIdentifier()
-                .setValue("img-ss-" + studyIdSuffix)
+                .setValue(ssHead + studyIdSuffix)
                 .getType().addCoding().setCode("uniqueId");
 
         // ── Assemble transaction Bundle ────────────────────────────────────────

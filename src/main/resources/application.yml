@@ -119,6 +119,10 @@ imaging:
     facility-name: ${IMAGING_ORTHANC_FACILITY_NAME:}
     # How often to poll Orthanc for new changes (milliseconds).
     poll-interval-ms: ${IMAGING_ORTHANC_POLL_INTERVAL_MS:30000}
+    # Leave empty for a hospital Orthanc. Set (e.g. "central") on the poller that watches the
+    # Central Orthanc: studies referred from a hospital keep their StudyInstanceUID, and vami
+    # rejects a second pointer with the same key, so Central's copy needs its own key.
+    pointer-key-prefix: ${IMAGING_ORTHANC_POINTER_KEY_PREFIX:}
   vami:
     # vami-plain-fhir base URL — ITI-65 bundle is POSTed to {fhir-base-url}/fhir
     fhir-base-url: ${IMAGING_VAMI_FHIR_BASE_URL:http://vami-plain-fhir:8081}
