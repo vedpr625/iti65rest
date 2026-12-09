@@ -83,6 +83,9 @@ public class SecurityConfig {
                         .requestMatchers("/", "/index.html", "/admin.html",
                                 "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**",
                                 "/emr-context", "/emr-context/**").permitAll()
+                        // Referral API (push a study to Central). Open by decision: this MVP runs against a mock
+                        // HHMIS and synthetic patients only. Put authentication here before any real use.
+                        .requestMatchers("/api/imaging/referrals", "/api/imaging/referrals/**").permitAll()
                         // Writes: HHIMS submitting a document.
                         .requestMatchers(HttpMethod.POST, "/document/submit").hasAuthority("SCOPE_docsubmit:write")
                         // Reads: the audit/admin log.
