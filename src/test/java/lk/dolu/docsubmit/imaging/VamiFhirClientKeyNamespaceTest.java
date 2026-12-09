@@ -24,7 +24,9 @@ class VamiFhirClientKeyNamespaceTest {
     private static final String UID = "1.2.276.0.7230010.3.1.2.346818048.1.1796766676.117897";
 
     /** Pushes one payload through a client with the given prefix and returns [masterIdentifier, submissionSetId]. */
-    private static String[] push(String prefix) throws Exception {
+    private static String[] push(String prefix) throws Exception { return push(prefix, null); }
+
+    private static String[] push(String prefix, String callPrefix) throws Exception {
         AtomicReference<String> body = new AtomicReference<>();
         try (var vami = new ItiTransactionFlowTest.MockHttpServer()) {
             vami.handle("/fhir", req -> {
@@ -38,7 +40,7 @@ class VamiFhirClientKeyNamespaceTest {
 
             assertTrue(client.push(new PointerEventPayload(UID, "0250000094", "Perera Suresh", "ImagingStudy",
                     "18748-4", "application/dicom+json", "https://example.test/dicom-web/studies/" + UID,
-                    "HIN-X", "Facility X", Instant.parse("2026-12-09T01:00:00Z"))), "vami mock must accept the bundle");
+                    "HIN-X", "Facility X", Instant.parse("2026-12-09T01:00:00Z")), callPrefix), "vami mock must accept the bundle");
         }
         assertNotNull(body.get(), "bundle was not delivered");
         JsonNode bundle = OM.readTree(body.get());
@@ -74,5 +76,13 @@ class VamiFhirClientKeyNamespaceTest {
         assertTrue(central[1].length() <= 64, "submission_set_id is varchar(64): " + central[1]);
         assertTrue(!plain[0].equals(central[0]), "master identifiers must differ");
         assertTrue(!plain[1].equals(central[1]), "submission set ids must differ");
+    }
+
+    @Test
+    void perCallPrefix_overridesTheConfiguredOne_forTheReferralCentralPointer() throws Exception {
+        String[] k = push(null, "central");           // the referral service passes "central" per call
+        assertEquals("imaging-central-" + UID, k[0]);
+        assertTrue(k[1].startsWith("img-ss-central-"), k[1]);
+        assertEquals("imaging-" + UID, push("   ", null)[0]);   // no override: configured prefix as before
     }
 }

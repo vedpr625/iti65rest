@@ -159,4 +159,31 @@ class ReferralServiceTest {
         consentCase(s[0], "{\"entry\":[]}");
         assertEquals(HttpStatus.CONFLICT, assertThrows(ReferralException.class, () -> c.start("REF-9", UID, PHN, null)).status);
     }
+
+    @Test void centralPointerIsRegisteredOnceWhenTheStudyReachesCentral() {                // QA TC20 step 5
+        List<String> registered = new ArrayList<>();
+        svc.setRegistrar((oid, uid, phn) -> { registered.add(oid + "|" + uid + "|" + phn); return true; });
+        studyInOrthanc(PHN); storeAccepted("j6");
+        svc.start("REF-6", UID, PHN, null);
+        orthancJob("j6", "Success", null);
+        ReferralJob done = svc.get("REF-6");
+        assertEquals("on-central", done.getStatus());
+        assertNull(done.getMessage());
+        svc.get("REF-6"); svc.get("REF-6");
+        assertEquals(List.of("o1|" + UID + "|" + PHN), registered);      // not repeated on later reads
+    }
+
+    @Test void pointerFailureKeepsOnCentralAndRetriesOnNextRead() {
+        int[] calls = {0};
+        svc.setRegistrar((oid, uid, phn) -> ++calls[0] > 1);              // first try fails, second works
+        studyInOrthanc(PHN); storeAccepted("j7");
+        svc.start("REF-7", UID, PHN, null);
+        orthancJob("j7", "Success", null);
+        ReferralJob first = svc.get("REF-7");
+        assertEquals("on-central", first.getStatus());                    // the images are on Central: not "failed"
+        assertEquals(ReferralService.PENDING_POINTER, first.getMessage());
+        ReferralJob second = svc.get("REF-7");
+        assertNull(second.getMessage());
+        assertEquals(2, calls[0]);
+    }
 }

@@ -249,7 +249,7 @@ public class OrthancPoller {
      * Uses set membership (not substring) to avoid "OCT", "CBCT", "SCT"
      * matching "CT".
      */
-    private static String modalityToLoinc(String modalities) {
+    static String modalityToLoinc(String modalities) {
         Set<String> codes = Set.of(modalities.split("[\\s,\\\\]+"));
         if (codes.stream().anyMatch(CT::contains)) return "18747-6";
         if (codes.stream().anyMatch(MR::contains)) return "18755-9";

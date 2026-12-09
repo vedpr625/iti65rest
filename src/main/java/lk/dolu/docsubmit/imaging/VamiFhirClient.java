@@ -136,8 +136,15 @@ public class VamiFhirClient {
      * (HTTP 200). Returns {@code false} on any error so the caller can log and
      * continue without aborting the poll cycle.
      */
-    public boolean push(PointerEventPayload payload) {
-        Bundle bundle = buildBundle(payload);
+    public boolean push(PointerEventPayload payload) { return push(payload, null); }
+
+    /**
+     * Same as {@link #push(PointerEventPayload)} but with its own pointer-key prefix (for example
+     * {@code central}), so a copy of a study gets its own pointer next to the source hospital's pointer.
+     * A null prefix keeps the configured one.
+     */
+    public boolean push(PointerEventPayload payload, String keyPrefix) {
+        Bundle bundle = buildBundle(payload, keyPrefix == null ? keyNamespace() : (keyPrefix.isBlank() ? "" : keyPrefix.strip() + "-"));
         String json = fhirJsonParser.encodeResourceToString(bundle);
 
         try {
@@ -170,7 +177,7 @@ public class VamiFhirClient {
     // Bundle builder — ITI-65 MHD ProvideBundle (URL-reference Binary shape)
     // ─────────────────────────────────────────────────────────────────────────
 
-    private Bundle buildBundle(PointerEventPayload p) {
+    private Bundle buildBundle(PointerEventPayload p, String ns) {
         String patientUuid = "urn:uuid:" + UUID.randomUUID();
         String docRefUuid  = "urn:uuid:" + UUID.randomUUID();
         String binaryUuid  = "urn:uuid:" + UUID.randomUUID();
@@ -214,7 +221,7 @@ public class VamiFhirClient {
         docRef.setStatus(Enumerations.DocumentReferenceStatus.CURRENT);
         docRef.getMasterIdentifier()
                 .setSystem(homeCommunityId)
-                .setValue("imaging-" + keyNamespace() + p.id()); // StudyInstanceUID (+ optional namespace) is the global dedup key
+                .setValue("imaging-" + ns + p.id()); // StudyInstanceUID (+ optional namespace) is the global dedup key
         docRef.addExtension(EXT_CONSENT_ACCESSIBLE, new BooleanType(true));
         docRef.getType()
                 .addCoding()
@@ -282,7 +289,7 @@ public class VamiFhirClient {
         // varchar(64) column: use last 42 chars of the StudyInstanceUID so the
         // most specific suffix is preserved and the total stays ≤ 64.
         // With no key namespace configured this is exactly the original id (42-char tail).
-        String ssHead = "img-ss-" + keyNamespace();
+        String ssHead = "img-ss-" + ns;
         int maxTail = Math.min(42, 64 - ssHead.length());
         String studyIdSuffix = p.id().length() > maxTail
                 ? p.id().substring(p.id().length() - maxTail)

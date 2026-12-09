@@ -26,8 +26,10 @@ import java.util.regex.Pattern;
 /**
  * Referral = push a study from this hospital's Orthanc to the Central Orthanc (an Orthanc HTTP peer),
  * tracking it as a job: queued, pushing, failed or on-central. The source copy stays. A failed job is
- * retried on request; pushing a study Central already has adds no duplicate images. Central's own
- * poller then registers the study in the Record Locator.
+ * retried on request; pushing a study Central already has adds no duplicate images. When the push
+ * succeeds this service also registers a Central pointer for the study in the Record Locator (its own
+ * pointer key, next to the source hospital's pointer, so the Record Locator can prefer Central and
+ * fall back to the source).
  */
 @Service
 @ConditionalOnProperty(name = "imaging.orthanc.enabled", havingValue = "true")
@@ -47,6 +49,45 @@ public class ReferralService {
     private final ObjectMapper mapper = new ObjectMapper();
     private final String orthanc, peer, vamiBase, vamiToken;
     private final boolean checkConsent;
+
+    /** Registers the Central pointer once a study is on Central. Null = do not register (tests, or switched off). */
+    interface PointerRegistrar { boolean register(String orthancStudyId, String studyUid, String phn); }
+    private PointerRegistrar registrar;
+    static final String PENDING_POINTER = "On Central, but the Record Locator pointer is not registered yet; it is retried when the status is read.";
+
+    @Autowired(required = false)
+    void configureCentralPointer(VamiFhirClient vami,
+                                 @Value("${imaging.referral.register-central-pointer:true}") boolean on,
+                                 @Value("${imaging.referral.central-wado-rs-base:https://bundle5-rl.duckdns.org/pacs-central/dicom-web}") String wadoBase,
+                                 @Value("${imaging.referral.central-facility-hin:HIN-CENTRAL}") String hin,
+                                 @Value("${imaging.referral.central-facility-name:Central imaging repository}") String hinName,
+                                 @Value("${imaging.referral.central-pointer-key-prefix:central}") String keyPrefix) {
+        if (!on || vami == null) return;
+        String base = trim(wadoBase);
+        this.registrar = (orthancId, uid, phn) -> {
+            try {
+                JsonNode st = mapper.readTree(http.get().uri(orthanc + "/studies/" + orthancId).retrieve().body(String.class));
+                JsonNode main = st.path("MainDicomTags"), pat = st.path("PatientMainDicomTags");
+                String name = pat.path("PatientName").asText("").strip();
+                return vami.push(new PointerEventPayload(uid, phn, name.isBlank() ? null : name.replace("^", " ").strip(),
+                        "ImagingStudy", OrthancPoller.modalityToLoinc(main.path("ModalitiesInStudy").asText("")),
+                        "application/dicom+json", base + "/studies/" + uid, hin, hinName,
+                        OrthancPoller.parseStudyDateTime(main.path("StudyDate").asText("").strip(), main.path("StudyTime").asText("").strip())), keyPrefix);
+            } catch (Exception e) {
+                log.warn("Central pointer for {} could not be prepared: {}", uid, e.getMessage());
+                return false;
+            }
+        };
+    }
+
+    /** Test hook. */
+    void setRegistrar(PointerRegistrar r) { this.registrar = r; }
+
+    private void registerPointer(ReferralJob j) {
+        if (registrar == null) return;
+        boolean ok = registrar.register(j.getOrthancStudyId(), j.getStudyUid(), j.getPhn());
+        j.update(ReferralJob.ON_CENTRAL, ok ? null : PENDING_POINTER, now());
+    }
 
     @Autowired
     public ReferralService(ReferralJobRepository repo,
@@ -128,12 +169,16 @@ public class ReferralService {
 
     /** Bring a pushing job up to date with its Orthanc job. */
     ReferralJob refresh(ReferralJob j) {
+        if (ReferralJob.ON_CENTRAL.equals(j.getStatus()) && PENDING_POINTER.equals(j.getMessage()) && registrar != null) {
+            registerPointer(j);
+            return repo.save(j);
+        }
         if (!ReferralJob.PUSHING.equals(j.getStatus()) || j.getOrthancJobId() == null) return j;
         try {
             JsonNode o = mapper.readTree(http.get().uri(orthanc + "/jobs/" + j.getOrthancJobId()).retrieve().body(String.class));
             String state = o.path("State").asText("");
             switch (state) {
-                case "Success" -> j.update(ReferralJob.ON_CENTRAL, null, now());
+                case "Success" -> { j.update(ReferralJob.ON_CENTRAL, null, now()); registerPointer(j); }
                 case "Failure" -> j.update(ReferralJob.FAILED, "Central copy failed: " + o.path("ErrorDescription").asText("unknown error"), now());
                 default -> { return j; }   // Pending / Running / Retry / Paused: still going
             }
