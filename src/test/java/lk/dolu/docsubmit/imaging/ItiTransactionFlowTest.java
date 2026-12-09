@@ -157,7 +157,7 @@ class ItiTransactionFlowTest {
                 () -> assertNotNull(payload.id(),          "id (StudyInstanceUID) must not be null"),
                 () -> assertFalse(payload.id().isBlank(),  "id must not be blank"),
                 () -> assertNotNull(payload.phn(),         "phn must not be null"),
-                () -> assertTrue(payload.phn().matches("\\d{10}"), "phn must be exactly 10 digits — RL @Pattern validation"),
+                () -> assertTrue(OrthancPoller.isValidPhn(payload.phn()), "phn must satisfy the poller/viewer PHN rule"),
                 () -> assertEquals("ImagingStudy", payload.resourceType(), "resourceType must be ImagingStudy for Orthanc-sourced pointers"),
                 () -> assertNotNull(payload.docTypeLoinc(),  "docTypeLoinc must be set"),
                 () -> assertNotNull(payload.contentType(),   "contentType must be set"),
@@ -198,19 +198,27 @@ class ItiTransactionFlowTest {
     }
 
     /**
-     * ITI-65 — PHN validation.
-     * Only 10-digit numeric PatientIDs are accepted.
-     * vami-plain-fhir's PHN_REGEX enforces the same constraint server-side.
+     * ITI-65 — PHN validation, exercising the poller's real rule (not a copy of it).
+     * Accepted: 3-40 letters, digits or hyphens, starting with a letter or digit — the overlap of
+     * vami-plain-fhir (alphanumeric, up to 64) and the viewer service (3-40), so a registered pointer
+     * can always be opened. Not only 10 digits: "BHH0001149" and "0165-QCG9HD-7" are in use.
      */
     @Test @Order(4)
-    void iti65_phnValidation_acceptsOnly10Digits() {
+    void iti65_phnValidation_acceptsViewerAndRegistryShapes() {
         assertAll("PHN validation",
-                () -> assertTrue("0712345678".matches("\\d{10}"),  "10 digits — valid"),
-                () -> assertFalse("071234567".matches("\\d{10}"),  "9 digits — invalid"),
-                () -> assertFalse("07123456789".matches("\\d{10}"),"11 digits — invalid"),
-                () -> assertFalse("071234567A".matches("\\d{10}"), "contains letter — invalid"),
-                () -> assertFalse("".matches("\\d{10}"),           "empty — invalid"),
-                () -> assertFalse(" 0712345678".matches("\\d{10}"),"leading space — invalid (strip first)")
+                () -> assertTrue(OrthancPoller.isValidPhn("0712345678"),     "10 digits — valid"),
+                () -> assertTrue(OrthancPoller.isValidPhn("BHH0001149"),     "letters + digits — valid"),
+                () -> assertTrue(OrthancPoller.isValidPhn("0165-QCG9HD-7"),  "hyphenated — valid"),
+                () -> assertTrue(OrthancPoller.isValidPhn("ABC"),            "3 chars — valid (minimum)"),
+                () -> assertTrue(OrthancPoller.isValidPhn("A".repeat(40)),   "40 chars — valid (maximum)"),
+                () -> assertFalse(OrthancPoller.isValidPhn(null),            "null — invalid"),
+                () -> assertFalse(OrthancPoller.isValidPhn(""),              "empty — invalid"),
+                () -> assertFalse(OrthancPoller.isValidPhn("AB"),            "2 chars — too short for the viewer"),
+                () -> assertFalse(OrthancPoller.isValidPhn("A".repeat(41)),  "41 chars — too long for the viewer"),
+                () -> assertFalse(OrthancPoller.isValidPhn(" 0712345678"),   "leading space — invalid (strip first)"),
+                () -> assertFalse(OrthancPoller.isValidPhn("-0712345678"),   "leading hyphen — invalid"),
+                () -> assertFalse(OrthancPoller.isValidPhn("ABC DEF"),       "inner space — invalid"),
+                () -> assertFalse(OrthancPoller.isValidPhn("12/34/56"),      "slash — invalid (would break URLs)")
         );
     }
 
@@ -511,8 +519,9 @@ class ItiTransactionFlowTest {
                         () -> assertEquals(PHN, finalDocRefPhn,                   "Patient PHN must equal DICOM PatientID"),
                         () -> assertEquals("18747-6", finalDocTypeLoinc,          "docTypeLoinc CT→18747-6"),
                         () -> assertNotNull(finalAttachmentUrl,                   "DocumentReference must have attachment.url"),
-                        () -> assertTrue(finalAttachmentUrl != null
-                                && finalAttachmentUrl.startsWith("urn:uuid:"),    "attachment.url is a Bundle-internal cross-ref (urn:uuid:)")
+                        // Since 1f10514 the WADO-RS URL is set directly on the attachment (a urn:uuid: ref left contentUrl unresolved).
+                        () -> assertEquals(wadoRsBase + "/studies/" + STUDY_UID, finalAttachmentUrl,
+                                "attachment.url is the direct WADO-RS study URL")
                 );
             }
         }

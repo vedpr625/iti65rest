@@ -7,7 +7,6 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import javax.sql.DataSource;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * Test helper: instantiates OrthancPoller + its dependencies without a full Spring context
@@ -18,7 +17,6 @@ import java.util.regex.Pattern;
  */
 public class OrthancPollerTestHelper {
 
-    private static final Pattern PHN_PATTERN = Pattern.compile("\\d{10}");
 
     // LOINC table — mirrors OrthancPoller exactly
     private static final Set<String> CT = Set.of("CT");
@@ -73,6 +71,7 @@ public class OrthancPollerTestHelper {
         // ── H2 cursor store ───────────────────────────────────────────────
         DataSource ds = new EmbeddedDatabaseBuilder()
                 .setType(EmbeddedDatabaseType.H2)
+                .setName("cursor-" + java.util.UUID.randomUUID())   // unique: tests share one JVM
                 .build();
         JdbcTemplate jdbc = new JdbcTemplate(ds);
         jdbc.execute("CREATE TABLE orthanc_cursor (id VARCHAR(32) NOT NULL PRIMARY KEY, " +

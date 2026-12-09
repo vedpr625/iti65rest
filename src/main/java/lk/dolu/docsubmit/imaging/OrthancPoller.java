@@ -49,8 +49,15 @@ import java.util.regex.Pattern;
  * restart resumes from where it left off rather than replaying the full
  * Orthanc change log from change 0.
  *
- * <p>PHN validation: DICOM PatientID must be exactly 10 digits. Studies with
- * a missing or non-numeric PatientID are skipped with a warning.
+ * <p>PHN validation: DICOM PatientID must be 3-40 letters, digits or hyphens
+ * (see {@link #isValidPhn}). Studies with a missing or malformed PatientID are
+ * skipped with a warning.
+ *
+ * <p>Re-scanning: the persisted cursor only moves forward, so a study skipped earlier
+ * is not revisited after the cause is fixed. Set {@code imaging.orthanc.restart-cursor-at}
+ * (env {@code IMAGING_ORTHANC_RESTART_CURSOR_AT}, e.g. {@code 0}) for one start to
+ * re-read Orthanc's change log from that sequence number. Pointers already registered
+ * are replayed harmlessly (same URL and type), so this is safe; remove the setting afterwards.
  */
 @Component
 @ConditionalOnProperty(name = "imaging.orthanc.enabled", havingValue = "true", matchIfMissing = false)
@@ -59,7 +66,16 @@ public class OrthancPoller {
     private static final Logger log = LoggerFactory.getLogger(OrthancPoller.class);
     private static final int PAGE_SIZE = 100;
     private static final String STABLE_STUDY = "StableStudy";
-    private static final Pattern PHN_PATTERN = Pattern.compile("\\d{10}");
+    /**
+     * PHN shapes in use are not only 10 digits (e.g. "BHH0001149", "0165-QCG9HD-7").
+     * vami-plain-fhir accepts [A-Za-z0-9][A-Za-z0-9-]{0,63}; the viewer service accepts 3-40 characters of
+     * [A-Za-z0-9-]. Accept the overlap, so a pointer that is registered can always be opened in the viewer.
+     */
+    private static final Pattern PHN_PATTERN = Pattern.compile("[A-Za-z0-9][A-Za-z0-9\\-]{2,39}");
+
+    static boolean isValidPhn(String phn) {
+        return phn != null && PHN_PATTERN.matcher(phn).matches();
+    }
 
     // LOINC codes for common modalities — maps DICOM ModalitiesInStudy to IHE LOINC document types.
     private static final Set<String> CT = Set.of("CT");
@@ -78,6 +94,10 @@ public class OrthancPoller {
 
     @Value("${imaging.orthanc.facility-name:}")
     private String facilityName;
+
+    /** Blank (default) = resume from the persisted cursor; a number = restart the scan from that Orthanc change sequence. */
+    @Value("${imaging.orthanc.restart-cursor-at:}")
+    private String restartCursorAt = "";
 
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
@@ -103,8 +123,18 @@ public class OrthancPoller {
                     orthancBaseUrl);
         }
         long persisted = cursorRepository.load();
-        since.set(persisted);
-        log.info("orthanc poller starting at cursor {}", persisted);
+        long start = persisted;
+        if (restartCursorAt != null && !restartCursorAt.isBlank()) {
+            try {
+                start = Math.max(0, Long.parseLong(restartCursorAt.strip()));
+                log.warn("imaging.orthanc.restart-cursor-at={} — re-scanning Orthanc changes from {} (persisted cursor was {}); "
+                        + "remove this setting after one run", restartCursorAt.strip(), start, persisted);
+            } catch (NumberFormatException e) {
+                log.warn("imaging.orthanc.restart-cursor-at '{}' is not a number, ignoring", restartCursorAt);
+            }
+        }
+        since.set(start);
+        log.info("orthanc poller starting at cursor {}", start);
     }
 
     @Scheduled(fixedDelayString = "${imaging.orthanc.poll-interval-ms:30000}")
@@ -166,8 +196,8 @@ public class OrthancPoller {
             log.warn("study {} missing StudyInstanceUID or PatientID, skipping", orthancStudyId);
             return;
         }
-        if (!PHN_PATTERN.matcher(phn).matches()) {
-            log.warn("study {} has invalid PatientID '{}' (expected 10-digit PHN), skipping",
+        if (!isValidPhn(phn)) {
+            log.warn("study {} has invalid PatientID '{}' (expected 3-40 letters, digits or hyphens), skipping",
                     orthancStudyId, phn);
             return;
         }

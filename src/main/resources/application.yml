@@ -123,6 +123,9 @@ imaging:
     # Central Orthanc: studies referred from a hospital keep their StudyInstanceUID, and vami
     # rejects a second pointer with the same key, so Central's copy needs its own key.
     pointer-key-prefix: ${IMAGING_ORTHANC_POINTER_KEY_PREFIX:}
+    # One-off re-scan: set to a change sequence number (0 = from the start) for one start, then remove it.
+    # Needed because the saved cursor never moves back, so a study skipped earlier is otherwise not revisited.
+    restart-cursor-at: ${IMAGING_ORTHANC_RESTART_CURSOR_AT:}
   vami:
     # vami-plain-fhir base URL — ITI-65 bundle is POSTed to {fhir-base-url}/fhir
     fhir-base-url: ${IMAGING_VAMI_FHIR_BASE_URL:http://vami-plain-fhir:8081}
