@@ -50,13 +50,30 @@ public class EmrContextController {
     public List<Map<String, String>> documentTypes() {
         return List.of(
                 Map.of("code", "18842-5", "display", "Discharge summary"),
+                Map.of("code", "34105-7", "display", "Hospital discharge summary"),
                 Map.of("code", "34117-2", "display", "History and physical note"),
                 Map.of("code", "11506-3", "display", "Progress note"),
-                Map.of("code", "57833-6", "display", "Referral note"),
+                Map.of("code", "34108-1", "display", "Outpatient note"),
+                Map.of("code", "34111-5", "display", "Emergency department note"),
+                Map.of("code", "11488-4", "display", "Consultation note"),
+                Map.of("code", "34746-8", "display", "Nurse note"),
+                Map.of("code", "57133-1", "display", "Referral note"),
+                Map.of("code", "18761-7", "display", "Transfer summary note"),
                 Map.of("code", "11502-2", "display", "Laboratory report"),
-                Map.of("code", "18748-4", "display", "Diagnostic imaging report"),
+                Map.of("code", "11526-1", "display", "Pathology study"),
+                Map.of("code", "18748-4", "display", "Diagnostic imaging study"),
+                Map.of("code", "18782-3", "display", "Radiology study observation (narrative)"),
+                Map.of("code", "57833-6", "display", "Prescription for medication"),
+                Map.of("code", "56445-0", "display", "Medication summary"),
+                Map.of("code", "11369-6", "display", "History of immunization"),
+                Map.of("code", "48765-2", "display", "Allergies and adverse reactions"),
+                Map.of("code", "11450-4", "display", "Problem list"),
+                Map.of("code", "60591-5", "display", "Patient summary"),
+                Map.of("code", "11504-8", "display", "Surgical operation note"),
+                Map.of("code", "28570-0", "display", "Procedure note"),
+                Map.of("code", "59284-0", "display", "Consent document"),
                 Map.of("code", "34133-9", "display", "Summary of episode note"),
-                Map.of("code", "28570-0", "display", "Procedure note")
+                Map.of("code", "34109-9", "display", "Note (other)")
         );
     }
 }
