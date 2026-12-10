@@ -95,6 +95,17 @@ public class OrthancPoller {
     @Value("${imaging.orthanc.facility-name:}")
     private String facilityName;
 
+    /** dcm4chee REST base, e.g. http://host.docker.internal:8080/dcm4chee-arc. Blank = no worklist lookup. */
+    @Value("${imaging.worklist.base-url:}")
+    private String worklistBaseUrl;
+
+    @Value("${imaging.worklist.aet:WORKLIST}")
+    private String worklistAet;
+
+    /** true = the facility column shows the ordering hospital from the HL7 order, instead of the configured name. */
+    @Value("${imaging.worklist.use-ordering-facility:false}")
+    private boolean useOrderingFacility;
+
     /** Blank (default) = resume from the persisted cursor; a number = restart the scan from that Orthanc change sequence. */
     @Value("${imaging.orthanc.restart-cursor-at:}")
     private String restartCursorAt = "";
@@ -169,6 +180,42 @@ public class OrthancPoller {
         }
     }
 
+    /** What the HL7 order (dcm4chee modality worklist) says about a study. Both fields may be null. */
+    record Order(String physician, String facility) {
+        static final Order NONE = new Order(null, null);
+    }
+
+    /** Looks the order up by accession number. Any failure means "no order data": the pointer is still created. */
+    Order lookupOrder(String accession) {
+        if (worklistBaseUrl == null || worklistBaseUrl.isBlank() || accession == null || accession.isBlank()) {
+            return Order.NONE;
+        }
+        try {
+            String body = restClient.get()
+                    .uri(worklistBaseUrl + "/aets/" + worklistAet + "/rs/mwlitems?AccessionNumber={a}", accession)
+                    .retrieve()
+                    .body(String.class);
+            return parseOrder(body);
+        } catch (Exception e) {
+            log.warn("worklist lookup failed for accession {}: {}", accession, e.getMessage());
+            return Order.NONE;
+        }
+    }
+
+    /** DICOM JSON of one or more worklist items: 00080090 referring physician, 00100021 issuer of patient ID. */
+    Order parseOrder(String json) {
+        if (json == null || json.isBlank()) return Order.NONE;
+        try {
+            JsonNode first = objectMapper.readTree(json).path(0);
+            String doctor = first.path("00080090").path("Value").path(0).path("Alphabetic").asText("")
+                    .replace("^", " ").strip();
+            String facility = first.path("00100021").path("Value").path(0).asText("").strip();
+            return new Order(doctor.isBlank() ? null : doctor, facility.isBlank() ? null : facility);
+        } catch (Exception e) {
+            return Order.NONE;
+        }
+    }
+
     void processStudy(String orthancStudyId) {
         JsonNode study;
         try {
@@ -191,6 +238,7 @@ public class OrthancPoller {
         String modalities       = mainTags.path("ModalitiesInStudy").asText("");
         String studyDate        = mainTags.path("StudyDate").asText("").strip();
         String studyTime        = mainTags.path("StudyTime").asText("").strip();
+        String accession        = mainTags.path("AccessionNumber").asText("").strip();
 
         if (studyInstanceUid.isBlank() || phn.isBlank()) {
             log.warn("study {} missing StudyInstanceUID or PatientID, skipping", orthancStudyId);
@@ -202,6 +250,7 @@ public class OrthancPoller {
             return;
         }
 
+        Order order = lookupOrder(accession);
         PointerEventPayload payload = new PointerEventPayload(
                 studyInstanceUid,
                 phn,
@@ -213,7 +262,9 @@ public class OrthancPoller {
                         : wadoRsBase + "/studies/" + studyInstanceUid,
                 facilityHin,
                 facilityName.isBlank() ? null : facilityName,
-                parseStudyDateTime(studyDate, studyTime)
+                parseStudyDateTime(studyDate, studyTime),
+                order.physician(),
+                useOrderingFacility ? order.facility() : null
         );
 
         // VamiFhirClient.push() logs success and failure — no duplicate log here.

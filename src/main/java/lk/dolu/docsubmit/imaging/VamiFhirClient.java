@@ -247,6 +247,12 @@ public class VamiFhirClient {
         // the HIN doubles as display so the facility column is never empty.
         String facilityDisplay = (p.facilityName() != null && !p.facilityName().isBlank())
                 ? p.facilityName() : p.facilityHin();
+        if (p.orderingFacility() != null && !p.orderingFacility().isBlank()) {
+            facilityDisplay = p.orderingFacility();   // from the HL7 order (worklist), when enabled
+        }
+        if (p.referringPhysician() != null && !p.referringPhysician().isBlank()) {
+            docRef.addAuthor().setDisplay(p.referringPhysician());
+        }
         docRef.getCustodian().setDisplay(facilityDisplay);
         docRef.getContext().getFacilityType().addCoding()
                 .setCode(p.facilityHin())

@@ -33,5 +33,17 @@ public record PointerEventPayload(
          * Null if Orthanc did not supply StudyDate (some legacy scanners omit it).
          * Stored as DocumentReference.context.period.start.
          */
-        java.time.Instant studyDateTime
-) {}
+        java.time.Instant studyDateTime,
+        /** Referring doctor from the dcm4chee worklist (HL7 order). Null if not found. */
+        String referringPhysician,
+        /** Ordering facility from the worklist (issuer of the patient ID). Null if not found. */
+        String orderingFacility
+) {
+    /** Without worklist data (referral flow, tests). */
+    public PointerEventPayload(String id, String phn, String patientName, String resourceType, String docTypeLoinc,
+                               String contentType, String contentUrl, String facilityHin, String facilityName,
+                               java.time.Instant studyDateTime) {
+        this(id, phn, patientName, resourceType, docTypeLoinc, contentType, contentUrl, facilityHin, facilityName,
+                studyDateTime, null, null);
+    }
+}
