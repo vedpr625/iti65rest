@@ -126,13 +126,6 @@ imaging:
     # One-off re-scan: set to a change sequence number (0 = from the start) for one start, then remove it.
     # Needed because the saved cursor never moves back, so a study skipped earlier is otherwise not revisited.
     restart-cursor-at: ${IMAGING_ORTHANC_RESTART_CURSOR_AT:}
-  worklist:
-    # dcm4chee REST base (e.g. http://host.docker.internal:8080/dcm4chee-arc). Blank = do not look orders up.
-    # Used to fill the pointer's author (referring doctor) from the HL7 order, matched by accession number.
-    base-url: ${IMAGING_WORKLIST_BASE_URL:}
-    aet: ${IMAGING_WORKLIST_AET:WORKLIST}
-    # true = show the ordering hospital (issuer of the patient ID) as the facility instead of the configured name.
-    use-ordering-facility: ${IMAGING_WORKLIST_USE_ORDERING_FACILITY:false}
   referral:
     # Orthanc peer (configured in this hospital's Orthanc) that points at the Central Orthanc.
     peer-name: ${IMAGING_REFERRAL_PEER_NAME:central}

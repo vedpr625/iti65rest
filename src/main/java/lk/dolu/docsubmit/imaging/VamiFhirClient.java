@@ -247,18 +247,10 @@ public class VamiFhirClient {
         // the HIN doubles as display so the facility column is never empty.
         String facilityDisplay = (p.facilityName() != null && !p.facilityName().isBlank())
                 ? p.facilityName() : p.facilityHin();
-        // When the name comes from the HL7 order (worklist), the configured HIN would describe a different
-        // hospital than the name, so the coding then carries the name only (as documents sent through the form do).
-        boolean fromOrder = p.orderingFacility() != null && !p.orderingFacility().isBlank();
-        if (fromOrder) {
-            facilityDisplay = p.orderingFacility();
-        }
-        if (p.referringPhysician() != null && !p.referringPhysician().isBlank()) {
-            docRef.addAuthor().setDisplay(p.referringPhysician());
-        }
         docRef.getCustodian().setDisplay(facilityDisplay);
-        var facilityCoding = docRef.getContext().getFacilityType().addCoding().setDisplay(facilityDisplay);
-        if (!fromOrder) facilityCoding.setCode(p.facilityHin());
+        docRef.getContext().getFacilityType().addCoding()
+                .setCode(p.facilityHin())
+                .setDisplay(facilityDisplay);
 
         DocumentReference.DocumentReferenceContentComponent content =
                 new DocumentReference.DocumentReferenceContentComponent();
