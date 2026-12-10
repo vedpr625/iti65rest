@@ -111,6 +111,8 @@ public class OrthancPoller {
     private String restartCursorAt = "";
 
     private final RestClient restClient;
+    /** Worklist lookups must never stall the poller: give up after a few seconds. */
+    private final RestClient worklistClient;
     private final ObjectMapper objectMapper;
     private final OrthancCursorRepository cursorRepository;
     private final VamiFhirClient vamiFhirClient;
@@ -125,6 +127,10 @@ public class OrthancPoller {
         this.cursorRepository = cursorRepository;
         this.vamiFhirClient  = vamiFhirClient;
         this.restClient = RestClient.builder().build();
+        var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(3000);
+        factory.setReadTimeout(3000);
+        this.worklistClient = RestClient.builder().requestFactory(factory).build();
     }
 
     @PostConstruct
@@ -191,7 +197,7 @@ public class OrthancPoller {
             return Order.NONE;
         }
         try {
-            String body = restClient.get()
+            String body = worklistClient.get()
                     .uri(worklistBaseUrl + "/aets/" + worklistAet + "/rs/mwlitems?AccessionNumber={a}", accession)
                     .retrieve()
                     .body(String.class);
