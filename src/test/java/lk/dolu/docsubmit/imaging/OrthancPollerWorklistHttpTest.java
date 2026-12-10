@@ -64,4 +64,47 @@ class OrthancPollerWorklistHttpTest {
             assertTrue(System.currentTimeMillis() - t0 < 5000, "must give up after about 3 seconds");
         } finally { srv.stop(0); }
     }
+
+    /** The facility coding on the pushed DocumentReference: [code, display, author]. */
+    private static String[] pushedFacility(String physician, String orderingFacility) throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> body = new java.util.concurrent.atomic.AtomicReference<>();
+        try (var vami = new ItiTransactionFlowTest.MockHttpServer()) {
+            vami.handle("/fhir", req -> {
+                body.set(req.rawBody());
+                return new ItiTransactionFlowTest.MockHttpServer.Response(200,
+                        java.util.Map.of("Content-Type", "application/fhir+json"),
+                        "{\"resourceType\":\"Bundle\",\"type\":\"transaction-response\",\"entry\":[]}");
+            });
+            VamiFhirClient client = new VamiFhirClient("http://127.0.0.1:" + vami.port(), "", "urn:oid:2.25.test-only");
+            assertTrue(client.push(new PointerEventPayload("1.2.3.4.5", "0250000094", "Perera Suresh", "ImagingStudy",
+                    "18748-4", "application/dicom+json", "https://example.test/dicom-web/studies/1.2.3.4.5",
+                    "HIN-HOSPITAL-B", "Hospital B", java.time.Instant.parse("2026-12-09T01:00:00Z"),
+                    physician, orderingFacility)));
+        }
+        for (var e : new ObjectMapper().readTree(body.get()).path("entry")) {
+            var r = e.path("resource");
+            if ("DocumentReference".equals(r.path("resourceType").asText())) {
+                var c = r.path("context").path("facilityType").path("coding").path(0);
+                return new String[] { c.path("code").asText(""), c.path("display").asText(""),
+                        r.path("author").path(0).path("display").asText("") };
+            }
+        }
+        return fail("no DocumentReference in the pushed bundle");
+    }
+
+    @Test
+    void withoutOrderData_facilityIsTheConfiguredCodeAndName() throws Exception {
+        assertArrayEquals(new String[] { "HIN-HOSPITAL-B", "Hospital B", "" }, pushedFacility(null, null));
+    }
+
+    @Test
+    void doctorFromOrderIsTheAuthor_facilityKeepsConfiguredValues() throws Exception {
+        assertArrayEquals(new String[] { "HIN-HOSPITAL-B", "Hospital B", "Andrew Silva" }, pushedFacility("Andrew Silva", null));
+    }
+
+    @Test
+    void facilityFromOrder_hasNameOnly_noCodeOfAnotherHospital() throws Exception {
+        assertArrayEquals(new String[] { "", "Base Hospital Homagama 1", "Andrew Silva" },
+                pushedFacility("Andrew Silva", "Base Hospital Homagama 1"));
+    }
 }
