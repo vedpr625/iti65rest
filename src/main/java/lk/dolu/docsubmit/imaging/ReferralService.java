@@ -48,6 +48,8 @@ public class ReferralService {
     private final ReferralJobRepository repo;
     private final ObjectMapper mapper = new ObjectMapper();
     private final String orthanc, peer, vamiBase, vamiToken;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private VamiTokenProvider tokenProvider;
     private final boolean checkConsent;
 
     /** Registers the Central pointer once a study is on Central. Null = do not register (tests, or switched off). */
@@ -214,7 +216,9 @@ public class ReferralService {
                     + URLEncoder.encode(PHN_SYSTEM + "|" + phn, StandardCharsets.UTF_8));
             RestClient.RequestHeadersSpec<?> req = http.get().uri(uri).headers(h -> {
                 h.set("Accept", "application/fhir+json");
-                if (vamiToken != null && !vamiToken.isBlank()) h.setBearerAuth(vamiToken);
+                String dyn = tokenProvider == null ? null : tokenProvider.bearer();
+                if (dyn != null) h.setBearerAuth(dyn);
+                else if (vamiToken != null && !vamiToken.isBlank()) h.setBearerAuth(vamiToken);
             });
             bundle = mapper.readTree(req.retrieve().body(String.class));
         } catch (Exception e) {
