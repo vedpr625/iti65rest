@@ -101,6 +101,8 @@ public class VamiFhirClient {
     private String pointerKeyPrefix = "";
 
     private final RestClient restClient;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private VamiTokenProvider tokenProvider;
     private final IParser fhirJsonParser;
     private final String fhirBaseUrl;
     private final String homeCommunityId;
@@ -127,6 +129,12 @@ public class VamiFhirClient {
         if (vamiToken != null && !vamiToken.isBlank()) {
             builder.defaultHeader("Authorization", "Bearer " + vamiToken);
         }
+        // A renewing token (client credentials), when configured, replaces the fixed one on every call.
+        builder.requestInterceptor((request, body, execution) -> {
+            String t = tokenProvider == null ? null : tokenProvider.bearer();
+            if (t != null) request.getHeaders().setBearerAuth(t);
+            return execution.execute(request, body);
+        });
         this.restClient = builder.build();
     }
 

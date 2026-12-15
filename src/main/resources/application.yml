@@ -137,3 +137,7 @@ imaging:
     # Optional static Bearer token for vami-plain-fhir.
     # Leave empty when running in dev profile (vami dev SecurityConfig permits all).
     token: ${IMAGING_VAMI_TOKEN:}
+    # Renewing token (preferred when vami enforces authentication; Keycloak tokens last 5 minutes):
+    token-url: ${IMAGING_VAMI_TOKEN_URL:}        # e.g. https://<keycloak>/realms/bundle-5/protocol/openid-connect/token
+    client-id: ${IMAGING_VAMI_CLIENT_ID:}
+    client-secret: ${IMAGING_VAMI_CLIENT_SECRET:}
