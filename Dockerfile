@@ -2,7 +2,8 @@
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /build
 COPY pom.xml .
-RUN mvn -q -B dependency:go-offline
+# Maven Central answers HTTP 429 to busy CI runners now and then: retry with a pause instead of failing the build.
+RUN for i in 1 2 3 4 5; do mvn -q -B dependency:go-offline && exit 0; echo "dependency download failed (attempt $i), waiting"; sleep $((i*45)); done; exit 1
 COPY src ./src
 RUN mvn -q -B clean package -DskipTests
 
