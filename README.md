@@ -143,6 +143,8 @@ EMR/HHIMS session context.
 `documentTypeCode`/`documentTypeDisplay` are optional — a submission without
 a selected document type is still accepted (stored with a null type).
 
+**Sending to vami when vami requires authentication.** The hand-off to vami carries a bearer token when one is configured, using the same settings as the imaging poller: `IMAGING_VAMI_TOKEN_URL`, `IMAGING_VAMI_CLIENT_ID` and `IMAGING_VAMI_CLIENT_SECRET` (a renewing client-credentials token; the Keycloak client needs the `vami:write` scope), or a fixed `IMAGING_VAMI_TOKEN`. With none set no Authorization header is sent, as before, so a vami that enforces authentication answers 401 and the submission shows handoff status `failed`.
+
 **Linking a report to its imaging studies (optional).** `accessionNumbers`
 and `studyInstanceUids` are optional lists (one report can cover several
 procedures). HHIMS already holds both for each procedure and sends them to the

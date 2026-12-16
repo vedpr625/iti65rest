@@ -25,9 +25,10 @@ import java.nio.charset.StandardCharsets;
  * {@code repository.use-mock} is not set to {@code true} -- see
  * {@link MockDocumentRepositoryClient}). {@code repository.fhir.base-url} is
  * a placeholder until the real Repository endpoint is known; calls will
- * fail with a clear connection error until it's set to the real URL. Add
- * auth here (e.g. a bearer token interceptor on the RestClient) once the
- * Repository's security requirements are known.
+ * fail with a clear connection error until it's set to the real URL. When
+ * {@code imaging.vami.token-url}/{@code client-id}/{@code client-secret} (or a static
+ * {@code imaging.vami.token}) are set, the call carries a bearer token; with none set it
+ * sends no Authorization header, as before.
  */
 @Component
 @ConditionalOnProperty(name = "repository.use-mock", havingValue = "false", matchIfMissing = true)
@@ -39,6 +40,9 @@ public class FhirDocumentRepositoryClient implements DocumentRepositoryClient {
     private final RestClient restClient;
     private final IParser fhirJsonParser;
     private final String baseUrl;
+    /** Same renewing client-credentials token the imaging poller uses; none configured means no header (vami dev profile). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private lk.dolu.docsubmit.imaging.VamiTokenProvider tokenProvider;
 
     public FhirDocumentRepositoryClient(
             Iti65BundleBuilder bundleBuilder,
@@ -64,9 +68,11 @@ public class FhirDocumentRepositoryClient implements DocumentRepositoryClient {
         String json = fhirJsonParser.encodeResourceToString(bundle);
         log.debug("Submitting ITI-65 Bundle for documentId={} ({} bytes) to {}", documentId, json.length(), baseUrl);
 
+        String bearer = tokenProvider == null ? null : tokenProvider.bearer();
         try {
             restClient.post()
                     .uri(baseUrl)
+                    .headers(h -> { if (bearer != null) h.setBearerAuth(bearer); })
                     .contentType(MediaType.parseMediaType("application/fhir+json"))
                     .body(json)
                     .retrieve()
