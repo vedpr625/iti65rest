@@ -73,6 +73,37 @@ class Iti65BundleBuilderConformanceTest {
     }
 
     @Test
+    void withoutStudyLinks_documentReferenceHasNoRelated() {
+        DocumentReference dr = documentReference(builder.build(sampleRequest()));
+        assertTrue(dr.getContext().getRelated().isEmpty());
+    }
+
+    @Test
+    void studyLinksBecomeContextRelatedIdentifiers() {
+        DocumentSubmissionRequest req = sampleRequest();
+        req.setAccessionNumbers(java.util.List.of("CR2612090001", "CR2612090002"));
+        req.setStudyInstanceUids(java.util.List.of("1.2.826.0.1.3680043.2.1125.1.1234"));
+        DocumentReference dr = documentReference(builder.build(req));
+        var related = dr.getContext().getRelated();
+        assertEquals(3, related.size());
+        assertEquals("urn:ihe:iti:xds:2013:accession", related.get(0).getIdentifier().getSystem());
+        assertEquals("CR2612090001", related.get(0).getIdentifier().getValue());
+        assertEquals("CR2612090002", related.get(1).getIdentifier().getValue());
+        assertEquals("urn:ihe:iti:xds:2016:studyInstanceUID", related.get(2).getIdentifier().getSystem());
+        assertEquals("1.2.826.0.1.3680043.2.1125.1.1234", related.get(2).getIdentifier().getValue());
+        for (var r : related) assertTrue(!r.hasReference(), "links are identifier-only, nothing in the Bundle is referenced");
+    }
+
+    @Test
+    void studyLinksDoNotChangeTheDocumentIdentity() {
+        DocumentSubmissionRequest plain = sampleRequest();
+        DocumentSubmissionRequest linked = sampleRequest();
+        linked.setStudyInstanceUids(java.util.List.of("1.2.3.4"));
+        assertEquals(documentReference(builder.build(plain)).getMasterIdentifier().getValue(),
+                documentReference(builder.build(linked)).getMasterIdentifier().getValue());
+    }
+
+    @Test
     void bundleIsATransaction() {
         assertEquals(Bundle.BundleType.TRANSACTION, builder.build(sampleRequest()).getType());
     }

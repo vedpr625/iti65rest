@@ -142,7 +142,7 @@ public class DocumentSubmissionController {
     public ResponseEntity<ErrorResponse> handleValidation(MethodArgumentNotValidException ex) {
         String message = ex.getBindingResult().getFieldErrors().stream()
                 .findFirst()
-                .map(fe -> fe.getField() + " is required")
+                .map(fe -> "NotBlank".equals(fe.getCode()) ? fe.getField() + " is required" : fe.getDefaultMessage())
                 .orElse("Invalid request");
 
         // The bound target still carries every field that DID parse/validate

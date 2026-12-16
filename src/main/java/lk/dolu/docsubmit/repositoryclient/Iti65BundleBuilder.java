@@ -259,6 +259,16 @@ public class Iti65BundleBuilder {
                     .setValue(req.getEncounterId());
         }
 
+        // Links to the imaging studies this report is about (optional). HHIMS knows the DICOM accession
+        // number and StudyInstanceUID of each procedure but not the Repository's own pointer ids, so the
+        // report names them by business identifier. MHD maps XDS referenceIdList to
+        // DocumentReference.context.related (IHE ITI TF-3 4.2.3.2.28; id types urn:ihe:iti:xds:2013:accession
+        // and urn:ihe:iti:xds:2016:studyInstanceUID). Identifier-only References: nothing here points at a
+        // resource inside the Bundle, and the studies need not exist yet. They deliberately do NOT enter the
+        // masterIdentifier: the document's identity stays the same whatever links it carries.
+        addRelatedIds(docRef, XDS_ACCESSION_ID_TYPE, req.getAccessionNumbers());
+        addRelatedIds(docRef, XDS_STUDY_UID_ID_TYPE, req.getStudyInstanceUids());
+
         // --- List (SubmissionSet) ----------------------------------------
         ListResource submissionSet = new ListResource();
         submissionSet.setStatus(ListResource.ListStatus.CURRENT);
@@ -331,6 +341,17 @@ public class Iti65BundleBuilder {
      * on this side -- the Repository's own masterIdentifier dedup (see
      * class javadoc) does the actual duplicate detection.
      */
+    static final String XDS_ACCESSION_ID_TYPE = "urn:ihe:iti:xds:2013:accession";
+    static final String XDS_STUDY_UID_ID_TYPE = "urn:ihe:iti:xds:2016:studyInstanceUID";
+
+    private static void addRelatedIds(DocumentReference docRef, String system, java.util.List<String> values) {
+        if (values == null) return;
+        for (String v : values) {
+            if (v == null || v.isBlank()) continue;
+            docRef.getContext().addRelated(new Reference().setIdentifier(new Identifier().setSystem(system).setValue(v)));
+        }
+    }
+
     private String computeMasterIdentifierValue(DocumentSubmissionRequest req) {
         String joined = String.join("|",
                 nullToEmpty(req.getPatientPhn()),
