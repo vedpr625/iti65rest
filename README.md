@@ -116,7 +116,9 @@ acknowledgement — not a FHIR Bundle.
   "documentTypeDisplay": "Discharge summary",
   "title": "discharge_summary.pdf",
   "contentType": "application/pdf",
-  "contentBase64": "<base64-encoded file content>"
+  "contentBase64": "<base64-encoded file content>",
+  "accessionNumbers": ["CR2612090001", "CR2612090002"],
+  "studyInstanceUids": ["1.2.826.0.1.3680043.2.1125.1.1234", "1.2.826.0.1.3680043.2.1125.1.1235"]
 }
 ```
 
@@ -140,6 +142,27 @@ EMR/HHIMS session context.
 
 `documentTypeCode`/`documentTypeDisplay` are optional — a submission without
 a selected document type is still accepted (stored with a null type).
+
+**Linking a report to its imaging studies (optional).** `accessionNumbers`
+and `studyInstanceUids` are optional lists (one report can cover several
+procedures). HHIMS already holds both for each procedure and sends them to the
+PACS worklist, so the study carries the same values. They are stored on the
+document as `DocumentReference.context.related` (the MHD form of the XDS
+`referenceIdList`; IHE ITI TF-3 4.2.3.2.28) as identifier-only references with
+the system `urn:ihe:iti:xds:2013:accession` or
+`urn:ihe:iti:xds:2016:studyInstanceUID`, so a viewer can match the report to its
+studies by identifier. Rules (400 on failure): at most 20 entries per list, no
+duplicates, no null entries; a StudyInstanceUID is dotted-numeric (no leading
+zeros) and at most 64 characters; an accession number is 1 to 16 characters with
+no backslash or control characters. The studies do not have to exist yet.
+
+Two things to know:
+* The links are **not** part of the document's identity (`masterIdentifier`). A
+  resubmission of the same file with different links is treated as a replay of
+  the first by the Repository, and the new links are not added. Send the lists
+  with the first submission.
+* A viewer must only show a linked study when it belongs to the same patient as
+  the report. The identifiers come from the sender and are not checked here.
 
 **What happens after acceptance** — building the ITI-65 transaction Bundle
 (`Patient`, `Binary`, `DocumentReference`, `List`/SubmissionSet) and

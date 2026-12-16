@@ -1,8 +1,15 @@
 package lk.dolu.docsubmit.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+
+import java.util.HashSet;
+import java.util.List;
 
 /**
  * Plain, HHIMS-facing submission payload. Not FHIR-shaped — this is simply
@@ -84,6 +91,35 @@ public class DocumentSubmissionRequest {
              message = "uploadDateTime must be an ISO-8601 date or date-time (e.g. '2024-11-15' or '2024-11-15T14:30:00Z')")
     private String uploadDateTime;
 
+    /**
+     * DICOM accession numbers of the procedures this document reports on. Optional. One report can
+     * cover several procedures, so this is a list. Carried as DocumentReference.context.related
+     * (the MHD form of the XDS referenceIdList) with the identifier system
+     * {@code urn:ihe:iti:xds:2013:accession}, so a viewer can match the report to its imaging studies.
+     * An accession number is a DICOM SH value: at most 16 characters, no backslash, no control characters.
+     */
+    @Schema(description = "DICOM accession numbers of the procedures this document reports on (optional, at most 20, "
+            + "each up to 16 characters). Lets the viewer show the report together with its imaging studies.",
+            example = "[\"CR2612090001\", \"CR2612090002\"]")
+    @Size(max = MAX_LINKS, message = "accessionNumbers may hold at most 20 entries")
+    private List<@NotNull(message = "accessionNumbers must not contain null entries") @Pattern(regexp = "^[^\\\\\\p{Cntrl}]{1,16}$",
+            message = "each accession number must be 1 to 16 characters, with no backslash or control characters") String> accessionNumbers;
+
+    /**
+     * DICOM StudyInstanceUIDs of the imaging studies this document reports on. Optional; a list for the
+     * same reason. Carried as DocumentReference.context.related with the identifier system
+     * {@code urn:ihe:iti:xds:2016:studyInstanceUID}. The studies need not exist in the PACS yet.
+     */
+    @Schema(description = "DICOM StudyInstanceUIDs of the imaging studies this document reports on (optional, at most 20, "
+            + "each a dotted-numeric UID of up to 64 characters). The studies need not exist yet.",
+            example = "[\"1.2.826.0.1.3680043.2.1125.1.1234\", \"1.2.826.0.1.3680043.2.1125.1.1235\"]")
+    @Size(max = MAX_LINKS, message = "studyInstanceUids may hold at most 20 entries")
+    private List<@NotNull(message = "studyInstanceUids must not contain null entries") @Pattern(regexp = "^(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*))*$",
+            message = "each studyInstanceUid must be a dotted-numeric DICOM UID (digits and dots, no leading zeros)")
+            @Size(max = 64, message = "each studyInstanceUid must be at most 64 characters") String> studyInstanceUids;
+
+    public static final int MAX_LINKS = 20;
+
     public String getPatientPhn() { return patientPhn; }
     public void setPatientPhn(String patientPhn) { this.patientPhn = patientPhn; }
 
@@ -113,4 +149,24 @@ public class DocumentSubmissionRequest {
 
     public String getUploadDateTime() { return uploadDateTime; }
     public void setUploadDateTime(String uploadDateTime) { this.uploadDateTime = uploadDateTime; }
+
+    public List<String> getAccessionNumbers() { return accessionNumbers; }
+    public void setAccessionNumbers(List<String> accessionNumbers) { this.accessionNumbers = accessionNumbers; }
+
+    public List<String> getStudyInstanceUids() { return studyInstanceUids; }
+    public void setStudyInstanceUids(List<String> studyInstanceUids) { this.studyInstanceUids = studyInstanceUids; }
+
+    @JsonIgnore
+    @Schema(hidden = true)
+    @AssertTrue(message = "accessionNumbers must not contain duplicates")
+    public boolean isAccessionNumbersDistinct() { return distinct(accessionNumbers); }
+
+    @JsonIgnore
+    @Schema(hidden = true)
+    @AssertTrue(message = "studyInstanceUids must not contain duplicates")
+    public boolean isStudyInstanceUidsDistinct() { return distinct(studyInstanceUids); }
+
+    private static boolean distinct(List<String> l) {
+        return l == null || new HashSet<>(l).size() == l.size();
+    }
 }
