@@ -3,6 +3,7 @@ name: Build and publish Docker image
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch: {}
 
 env:
@@ -50,6 +51,7 @@ jobs:
 
   build-and-push:
     needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
