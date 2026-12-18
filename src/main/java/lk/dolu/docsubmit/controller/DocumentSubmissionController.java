@@ -63,6 +63,14 @@ public class DocumentSubmissionController {
     private final DocumentSubmissionRepository repository;
     private final HandoffService handoffService;
 
+    /** true: answer HHIMS only after the Repository has taken the document (an error otherwise). false: acknowledge first, hand off in the background. */
+    @org.springframework.beans.factory.annotation.Value("${handoff.synchronous:true}")
+    private boolean synchronousHandoff;
+
+    /** Facility code (HIN) of the hospital this service runs for; used when a request does not carry facilityCode. */
+    @org.springframework.beans.factory.annotation.Value("${adapter.facility-code:}")
+    private String defaultFacilityCode;
+
     public DocumentSubmissionController(DocumentSubmissionRepository repository, HandoffService handoffService) {
         this.repository = repository;
         this.handoffService = handoffService;
@@ -80,6 +88,12 @@ public class DocumentSubmissionController {
                     @ApiResponse(responseCode = "200", description = "Document accepted for submission",
                             content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                                     schema = @Schema(implementation = DocumentSubmissionResponse.class))),
+                    @ApiResponse(responseCode = "503", description = "The Document Repository could not be reached; nothing was stored. Submit again.",
+                            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                    schema = @Schema(implementation = ErrorResponse.class))),
+                    @ApiResponse(responseCode = "422", description = "The Document Repository rejected the submission; nothing was stored.",
+                            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                    schema = @Schema(implementation = ErrorResponse.class))),
                     @ApiResponse(responseCode = "400", description = "Missing or invalid field",
                             content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                                     schema = @Schema(implementation = ErrorResponse.class)))
@@ -105,9 +119,29 @@ public class DocumentSubmissionController {
         String documentId = UUID.randomUUID().toString();
         persist(documentId, request, "success", "Document accepted for submission");
 
-        // Fire-and-forget: runs on its own thread pool, never blocks or delays
-        // this response to HHIMS, and a slow/failing Repository can never
-        // turn an accepted submission into a timeout for the caller.
+        if (request.getFacilityCode() == null || request.getFacilityCode().isBlank()) {
+            if (defaultFacilityCode != null && !defaultFacilityCode.isBlank()) {
+                request.setFacilityCode(defaultFacilityCode);
+            }
+        }
+
+        if (synchronousHandoff) {
+            // The answer to HHIMS is only "success" when the Repository has really taken the document.
+            HandoffService.Outcome outcome = handoffService.handOffNow(documentId, request);
+            if (!outcome.sent()) {
+                String msg = outcome.nonRetryable()
+                        ? "The Document Repository rejected the submission and nothing was stored: " + outcome.message()
+                        : "The Document Repository could not be reached or is not responding; nothing was stored. "
+                                + "Submit the document again.";
+                HttpStatus code = outcome.nonRetryable() ? HttpStatus.UNPROCESSABLE_ENTITY : HttpStatus.SERVICE_UNAVAILABLE;
+                return ResponseEntity.status(code).body(new ErrorResponse(msg));
+            }
+            return ResponseEntity.ok(new DocumentSubmissionResponse(
+                    "success", documentId, "Document accepted and stored by the Document Repository"));
+        }
+
+        // Asynchronous mode: runs on its own thread pool, never blocks or delays this response to HHIMS,
+        // and a slow/failing Repository can never turn an accepted submission into a timeout for the caller.
         handoffService.handOffAsync(documentId, request);
 
         DocumentSubmissionResponse response = new DocumentSubmissionResponse(

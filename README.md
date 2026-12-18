@@ -3,9 +3,12 @@
 HHIMS-facing document submission API. This service **is** the Adapter: it
 accepts a document from HHIMS synchronously (plain JSON in and out — no FHIR,
 no ITI-65 shape on this side), then builds/sends the ITI-65 transaction
-Bundle to the Central Document Repository **asynchronously**, on a
-background thread, after already responding to HHIMS. A slow or unreachable
-Repository never blocks or delays the HHIMS-facing response.
+Bundle to the Central Document Repository. By default the answer to HHIMS is
+given **after** the Repository has taken the document (`handoff.synchronous: true`),
+so `success` is never a false one: if the Repository cannot be reached the
+service answers `503`, and if it rejects the document `422`, and nothing is
+stored. Set `HANDOFF_SYNCHRONOUS=false` for the earlier behaviour (acknowledge
+first, hand off on a background thread with retries).
 
 ## Run it
 
@@ -111,6 +114,7 @@ acknowledgement — not a FHIR Bundle.
   "patientPhn": "123456",
   "authorName": "SLMC-12345",
   "facilityName": "Colombo South Teaching Hospital",
+  "facilityCode": "HIN-0001",
   "encounterId": "ENC-2026-00482",
   "documentTypeCode": "18842-5",
   "documentTypeDisplay": "Discharge summary",
@@ -125,7 +129,14 @@ acknowledgement — not a FHIR Bundle.
 Response `200`:
 
 ```json
-{ "status": "success", "documentId": "...", "message": "Document accepted for submission" }
+{ "status": "success", "documentId": "...", "message": "Document accepted and stored by the Document Repository" }
+```
+
+Response `503` when the Document Repository cannot be reached (nothing was stored, submit again),
+and `422` when it rejected the submission (for example a duplicate `masterIdentifier`):
+
+```json
+{ "status": "error", "message": "The Document Repository could not be reached or is not responding; nothing was stored. Submit the document again." }
 ```
 
 Response `400` on missing/invalid fields:
@@ -139,6 +150,10 @@ document-type choice) and the file itself are genuine user actions.
 `patientPhn` (PHN Number), `authorName` (Provider ID), `facilityName`
 (Facility ID) and `encounterId` (Encounter ID) are auto-filled from the
 EMR/HHIMS session context.
+
+`facilityCode` (the facility's HIN, 1-32 letters, digits, `.`, `-`, `_`) is optional. It is sent to the
+Repository as `DocumentReference.context.facilityType.coding.code`, which is what the Record Locator's
+`facility=` filter matches. When a request leaves it out, the service's `ADAPTER_FACILITY_CODE` setting is used if set.
 
 `documentTypeCode`/`documentTypeDisplay` are optional — a submission without
 a selected document type is still accepted (stored with a null type).
@@ -168,9 +183,9 @@ Two things to know:
 
 **What happens after acceptance** — building the ITI-65 transaction Bundle
 (`Patient`, `Binary`, `DocumentReference`, `List`/SubmissionSet) and
-submitting it to the Central Document Repository — happens **asynchronously**
-on a background thread pool (`HandoffService`), after this response has
-already been returned to HHIMS. See "Async handoff to the Repository" below.
+submitting it to the Central Document Repository — happens, by default, **before** the response is returned (`handoff.synchronous: true`): one attempt with a 3 s
+connect and 20 s read timeout, recorded in `GET /document`. With `HANDOFF_SYNCHRONOUS=false` it happens
+**asynchronously** on a background thread pool (`HandoffService`) after the response. See "Async handoff to the Repository" below (asynchronous mode).
 
 ### `GET /document` — admin / audit view
 

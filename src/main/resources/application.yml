@@ -52,7 +52,15 @@ cors:
   # https://hhims.example.lk
   allowed-origins: ${CORS_ALLOWED_ORIGINS:}
 
+handoff:
+  # true (default): POST /document/submit answers only after the Document Repository has taken the document,
+  # and returns 503 (unreachable) or 422 (rejected) otherwise, so a "success" answer is never a false one.
+  # false: acknowledge first and hand off in the background (the earlier behaviour).
+  synchronous: ${HANDOFF_SYNCHRONOUS:true}
+
 adapter:
+  # Facility code (HIN) of the hospital this service runs for. Used when a request does not carry facilityCode.
+  facility-code: ${ADAPTER_FACILITY_CODE:}
   # This Adapter's own MHD/XDS "home community" OID -- identifies the
   # sending facility/system in DocumentReference.masterIdentifier.system.
   # Placeholder until this facility/system is actually assigned or
