@@ -49,7 +49,11 @@ public class FhirDocumentRepositoryClient implements DocumentRepositoryClient {
             @Value("${repository.fhir.base-url:https://repository.example.invalid/fhir}") String baseUrl) {
         this.bundleBuilder = bundleBuilder;
         this.baseUrl = baseUrl;
-        this.restClient = RestClient.builder().build();
+        // A caller (HHIMS) now waits for this call, so it must not hang: fail within a few seconds.
+        var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(3000);
+        factory.setReadTimeout(20000);
+        this.restClient = RestClient.builder().requestFactory(factory).build();
         this.fhirJsonParser = FhirContext.forR4().newJsonParser().setPrettyPrint(false);
     }
 

@@ -92,6 +92,46 @@ public class HandoffService {
         }
     }
 
+    /** Result of one synchronous hand-off. */
+    public record Outcome(boolean sent, boolean nonRetryable, Integer httpStatus, String message) { }
+
+    /**
+     * Sends the submission to the Repository now, on the caller's thread, with a single attempt, and
+     * records the result. Used so the answer to HHIMS tells the truth: it is only "success" when the
+     * Repository actually took the document. On failure the submission row is marked as an error and
+     * nothing is retried in the background, so the caller can simply submit again.
+     */
+    public Outcome handOffNow(String documentId, DocumentSubmissionRequest request) {
+        try {
+            repositoryClient.submit(documentId, request);
+            markResult(documentId, "sent", 1, "Accepted by Central Document Repository");
+            return new Outcome(true, false, null, "Accepted by Central Document Repository");
+        } catch (DocumentRepositorySubmissionException e) {
+            log.warn("Synchronous handoff failed for documentId={}: {}", documentId, e.getMessage());
+            markFailed(documentId, e.isNonRetryable()
+                    ? "Repository rejected this submission: " + e.getMessage()
+                    : "Repository unreachable or erroring: " + e.getMessage());
+            return new Outcome(false, e.isNonRetryable(), e.httpStatus(), e.getMessage());
+        } catch (Exception e) {
+            log.error("Unexpected error during synchronous handoff for documentId={}", documentId, e);
+            markFailed(documentId, "Unexpected error: " + e.getMessage());
+            return new Outcome(false, false, null, "Unexpected error");
+        }
+    }
+
+    @Transactional
+    void markFailed(String documentId, String message) {
+        repository.findById(documentId).ifPresent(record -> {
+            record.setStatus("error");
+            record.setMessage(message);
+            record.setHandoffStatus("failed");
+            record.setHandoffAttempts(1);
+            record.setHandoffMessage(message);
+            record.setLastHandoffAt(now());
+            repository.save(record);
+        });
+    }
+
     @Transactional
     void markResult(String documentId, String handoffStatus, int attempts, String message) {
         repository.findById(documentId).ifPresent(record -> {

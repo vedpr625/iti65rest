@@ -43,6 +43,13 @@ public class DocumentSubmissionRequest {
     @NotBlank
     private String facilityName;
 
+    @Schema(description = "Facility code (HIN) of the current facility, for example HIN-0001. Optional: when it is "
+            + "left out the service's configured default (ADAPTER_FACILITY_CODE) is used, if any. It lets the Record "
+            + "Locator filter and group documents by facility code.",
+            example = "HIN-0001")
+    @Pattern(regexp = "^[A-Za-z0-9._-]{1,32}$", message = "facilityCode must be 1-32 letters, digits, dot, dash or underscore")
+    private String facilityCode;
+
     @Schema(description = "Encounter ID, from EMR context.",
             example = "ENC-2026-00482", requiredMode = Schema.RequiredMode.REQUIRED)
     @NotBlank
@@ -125,6 +132,9 @@ public class DocumentSubmissionRequest {
 
     public String getAuthorName() { return authorName; }
     public void setAuthorName(String authorName) { this.authorName = authorName; }
+
+    public String getFacilityCode() { return facilityCode; }
+    public void setFacilityCode(String facilityCode) { this.facilityCode = facilityCode; }
 
     public String getFacilityName() { return facilityName; }
     public void setFacilityName(String facilityName) { this.facilityName = facilityName; }

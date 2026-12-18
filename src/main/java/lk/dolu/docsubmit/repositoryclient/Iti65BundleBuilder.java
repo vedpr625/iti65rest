@@ -230,8 +230,14 @@ public class Iti65BundleBuilder {
         // "Other documents / not linked to an encounter" regardless of
         // encounterId. Found by testing an actual submission end-to-end
         // against the real viewer, not by inspection.
-        if (req.getFacilityName() != null && !req.getFacilityName().isBlank()) {
-            docRef.getContext().getFacilityType().addCoding().setDisplay(req.getFacilityName());
+        boolean hasName = req.getFacilityName() != null && !req.getFacilityName().isBlank();
+        boolean hasCode = req.getFacilityCode() != null && !req.getFacilityCode().isBlank();
+        if (hasName || hasCode) {
+            // The facility code goes in as the coding's code (what the Record Locator filters on with
+            // facility=...), the name as its display.
+            var coding = docRef.getContext().getFacilityType().addCoding();
+            if (hasCode) coding.setCode(req.getFacilityCode());
+            coding.setDisplay(hasName ? req.getFacilityName() : req.getFacilityCode());
         }
 
         DocumentReference.DocumentReferenceContentComponent content =
