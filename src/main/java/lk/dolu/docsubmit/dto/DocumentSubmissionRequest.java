@@ -50,6 +50,13 @@ public class DocumentSubmissionRequest {
     @Pattern(regexp = "^[A-Za-z0-9._-]{1,32}$", message = "facilityCode must be 1-32 letters, digits, dot, dash or underscore")
     private String facilityCode;
 
+    @Schema(description = "Provider licence number (for example SLMC-12345) in the provider registry. Optional; when given "
+            + "it is sent as the author identifier so a Record Locator that checks practitioners can verify it.",
+            example = "SLMC-12345")
+    @Size(max = 64, message = "authorId must be at most 64 characters")
+    @Pattern(regexp = "^[^\\p{Cntrl}]*$", message = "authorId must not contain control characters")
+    private String authorId;
+
     @Schema(description = "Encounter ID, from EMR context.",
             example = "ENC-2026-00482", requiredMode = Schema.RequiredMode.REQUIRED)
     @NotBlank
@@ -135,6 +142,9 @@ public class DocumentSubmissionRequest {
 
     public String getFacilityCode() { return facilityCode; }
     public void setFacilityCode(String facilityCode) { this.facilityCode = facilityCode; }
+
+    public String getAuthorId() { return authorId; }
+    public void setAuthorId(String authorId) { this.authorId = authorId; }
 
     public String getFacilityName() { return facilityName; }
     public void setFacilityName(String facilityName) { this.facilityName = facilityName; }

@@ -114,6 +114,7 @@ acknowledgement — not a FHIR Bundle.
   "patientPhn": "123456",
   "authorName": "SLMC-12345",
   "facilityName": "Colombo South Teaching Hospital",
+  "authorId": "SLMC-12345",
   "facilityCode": "HIN-0001",
   "encounterId": "ENC-2026-00482",
   "documentTypeCode": "18842-5",
@@ -150,6 +151,9 @@ document-type choice) and the file itself are genuine user actions.
 `patientPhn` (PHN Number), `authorName` (Provider ID), `facilityName`
 (Facility ID) and `encounterId` (Encounter ID) are auto-filled from the
 EMR/HHIMS session context.
+
+`authorId` (the provider licence number) is optional. When sent it goes into the bundle as the author identifier
+so a Record Locator that checks the client registry can verify the practitioner. `authorName` stays the display text.
 
 `facilityCode` (the facility's HIN, 1-32 letters, digits, `.`, `-`, `_`) is optional. It is sent to the
 Repository as `DocumentReference.context.facilityType.coding.code`, which is what the Record Locator's

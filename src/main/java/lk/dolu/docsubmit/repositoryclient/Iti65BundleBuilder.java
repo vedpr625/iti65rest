@@ -132,6 +132,9 @@ public class Iti65BundleBuilder {
      */
     private final String homeCommunityId;
 
+    /** Code system the Repository's client-registry check looks the practitioner up in. */
+    private static final String PRACTITIONER_SYSTEM = "http://fhir.health.gov.lk/identifier/provider-license-number";
+
     public Iti65BundleBuilder(
             @Value("${adapter.home-community-id:urn:oid:2.25.100000000000000000000000000000000000001}")
             String homeCommunityId) {
@@ -218,7 +221,12 @@ public class Iti65BundleBuilder {
             docRef.getContext().getPeriod().setStartElement(
                     new DateTimeType(Date.from(serviceInstant)));
         }
-        docRef.addAuthor().setDisplay(req.getAuthorName());
+        Reference author = docRef.addAuthor().setDisplay(req.getAuthorName());
+        // Optional provider licence number: sent as a logical reference (identifier) so the bundle keeps the
+        // shape IHE.MHD.Minimal.ProvideBundle allows (no extra Practitioner entry).
+        if (req.getAuthorId() != null && !req.getAuthorId().isBlank()) {
+            author.getIdentifier().setSystem(PRACTITIONER_SYSTEM).setValue(req.getAuthorId().trim());
+        }
         docRef.setCustodian(new Reference().setDisplay(req.getFacilityName()));
 
         // The viewer-bff groups documents into an encounter card by facility
