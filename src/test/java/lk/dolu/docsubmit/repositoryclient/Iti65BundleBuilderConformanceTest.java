@@ -58,6 +58,25 @@ class Iti65BundleBuilderConformanceTest {
     private final Iti65BundleBuilder builder =
             new Iti65BundleBuilder("urn:oid:2.25.100000000000000000000000000000000000001");
 
+    @Test
+    void withoutAuthorId_authorIsDisplayOnlyAsBefore() {
+        assertFalse(documentReference(builder.build(sampleRequest())).getAuthorFirstRep().hasIdentifier());
+    }
+
+    @Test
+    void authorId_isSentAsAuthorIdentifier_andDoesNotChangeTheMasterIdentifier() {
+        DocumentSubmissionRequest plain = sampleRequest();
+        DocumentSubmissionRequest coded = sampleRequest();
+        coded.setAuthorId("SLMC-12345");
+        Bundle b = builder.build(coded);
+        var a = documentReference(b).getAuthorFirstRep();
+        assertEquals("http://fhir.health.gov.lk/identifier/provider-license-number", a.getIdentifier().getSystem());
+        assertEquals("SLMC-12345", a.getIdentifier().getValue());
+        assertEquals(4, b.getEntry().size());
+        assertEquals(documentReference(builder.build(plain)).getMasterIdentifier().getValue(),
+                documentReference(b).getMasterIdentifier().getValue());
+    }
+
     private DocumentSubmissionRequest sampleRequest() {
         DocumentSubmissionRequest req = new DocumentSubmissionRequest();
         req.setPatientPhn("1234567890");
